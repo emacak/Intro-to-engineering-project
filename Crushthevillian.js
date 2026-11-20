@@ -9,6 +9,9 @@ let targetIndex = 0;
 let targetAccuracies = [];
 let targets = [];
 let passAccuracy = 85;
+let completionNotified = false;
+const LEVEL_COMPLETION_REWARD = 25;
+let tutorialOpen = true;
 const DIFFICULTY_SETTINGS = {
   Easy: { targetRadius: 90, passAccuracy: 70, targets: [{ x: 300, y: 200 }] },
   Normal: {
@@ -48,6 +51,19 @@ function setup() {
 }
 
 function mousePressed() {
+  if (tutorialOpen) {
+    if (mouseX > w / 2 - 90 && mouseX < w / 2 + 90 &&
+        mouseY > h / 2 + 103 - 22 && mouseY < h / 2 + 103 + 22) {
+      tutorialOpen = false;
+    }
+    return;
+  }
+
+  if (mouseX >= w - 130 && mouseX <= w - 10 && mouseY >= 5 && mouseY <= 38) {
+    tutorialOpen = true;
+    return;
+  }
+
   if (gameOver) {
     if (mouseX > w / 2 - 90 && mouseX < w / 2 + 90 &&
         mouseY > h / 2 + 75 - 22 && mouseY < h / 2 + 75 + 22) {
@@ -66,6 +82,13 @@ function mousePressed() {
         targetAccuracies.length;
       pinchAccuracy = Math.floor(averageAccuracy);
       gameWinning = averageAccuracy >= passAccuracy;
+      if (gameWinning && !completionNotified) {
+        completionNotified = true;
+        window.parent.postMessage(
+          "hero-academy-level-completed",
+          window.location.origin
+        );
+      }
       gameOver = true;
     } else {
       setTarget(targetIndex);
@@ -103,6 +126,7 @@ function draw() {
       ? "Pinch both targets, one at a time."
       : "Pinch all three smaller targets in order.";
   text(instructions + " Average " + passAccuracy + "% to pass.", w / 2, 44);
+  drawHowToPlayButton();
 
   if (!gameOver && drag1) {
     x1 = constrain(mouseX, r, w - r);
@@ -146,7 +170,12 @@ function draw() {
   }
 
   if (gameWinning) {
-    drawResultOverlay("Level Passed!", "Great pinch control! " + pinchAccuracy + "% accuracy.", color(30, 140, 60));
+    drawResultOverlay(
+      "Level Passed!",
+      "Great pinch control! " + pinchAccuracy + "% accuracy.",
+      color(30, 140, 60),
+      "+" + LEVEL_COMPLETION_REWARD + " coins earned!"
+    );
   } else if (gameOver) {
     drawResultOverlay(
       "Try Again",
@@ -156,6 +185,55 @@ function draw() {
   } else {
     drawCheckScoreButton();
   }
+  if (tutorialOpen) {
+    drawTutorialOverlay();
+  }
+}
+
+function drawHowToPlayButton() {
+  const hovering = mouseX >= w - 130 && mouseX <= w - 10 && mouseY >= 5 && mouseY <= 38;
+  rectMode(CENTER);
+  noStroke();
+  fill(hovering ? color(65, 110, 195) : color(83, 96, 123));
+  rect(w - 70, 22, 112, 28, 6);
+  fill(255);
+  textAlign(CENTER, CENTER);
+  textStyle(BOLD);
+  textSize(11);
+  text("How to Play", w - 70, 22);
+}
+
+function drawTutorialOverlay() {
+  rectMode(CORNER);
+  noStroke();
+  fill(12, 20, 38, 190);
+  rect(0, 0, w, h);
+  rectMode(CENTER);
+  fill(255);
+  stroke(50, 70, 110);
+  strokeWeight(2);
+  rect(w / 2, h / 2, 500, 270, 16);
+  noStroke();
+  fill(35, 54, 91);
+  textAlign(CENTER, CENTER);
+  textStyle(BOLD);
+  textSize(23);
+  text("How to Play: Crush the Villain", w / 2, 105);
+  fill(45);
+  textStyle(NORMAL);
+  textSize(14);
+  text("1. Drag both colored hand markers onto the target.", w / 2, 150);
+  text("2. Press Check Score to record each target.", w / 2, 182);
+  text("3. Complete every target in the level.", w / 2, 214);
+  text("Average at least " + passAccuracy + "% accuracy to pass.", w / 2, 246);
+  fill(191, 145, 19);
+  textStyle(BOLD);
+  text("Passing earns " + LEVEL_COMPLETION_REWARD + " coins.", w / 2, 264);
+  fill(58, 96, 196);
+  rect(w / 2, h / 2 + 103, 180, 44, 8);
+  fill(255);
+  textSize(16);
+  text("Got it!", w / 2, h / 2 + 103);
 }
 
 function getPinchAccuracy() {
@@ -342,7 +420,7 @@ function drawCheckScoreButton() {
   text("Check Score", w / 2, 371);
 }
 
-function drawResultOverlay(title, message, titleColor) {
+function drawResultOverlay(title, message, titleColor, rewardMessage = "") {
   rectMode(CORNER);
   noStroke();
   fill(15, 23, 42, 200);
@@ -350,13 +428,18 @@ function drawResultOverlay(title, message, titleColor) {
 
   rectMode(CENTER);
   fill(255);
-  rect(w / 2, h / 2, 390, 190, 16);
+  rect(w / 2, h / 2, 390, rewardMessage ? 220 : 190, 16);
   fill(titleColor);
   textSize(28);
   text(title, w / 2, h / 2 - 48);
   fill(45);
   textSize(15);
-  text(message, w / 2, h / 2 - 8);
+  text(message, w / 2, h / 2 - (rewardMessage ? 18 : 8));
+  if (rewardMessage) {
+    fill(191, 145, 19);
+    textSize(16);
+    text(rewardMessage, w / 2, h / 2 + 18);
+  }
 
   fill(58, 96, 196);
   rect(w / 2, h / 2 + 75, 180, 44, 8);

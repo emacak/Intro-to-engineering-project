@@ -10,6 +10,10 @@ let brushSize = 18;
 let exerciseDifficulty = "Normal";
 let passedExercise = false;
 let passAccuracy = 85;
+let completionNotified = false;
+const LEVEL_COMPLETION_REWARD = 25;
+let tutorialOpen = true;
+let ignoreInputUntilRelease = false;
 const DIFFICULTY_SETTINGS = {
   Easy: { brushSize: 28, passAccuracy: 70 },
   Normal: { brushSize: 18, passAccuracy: 85 },
@@ -85,12 +89,14 @@ function draw() {
   textSize(22);
   text("COLOR IN THE LINES - " + exerciseDifficulty.toUpperCase(), BOARD.x + BOARD.w / 2, 26);
   pop();
+  drawHowToPlayButton();
 
   drawFeedbackBanner();
 
-  if (draggingSizeSlider && gameState !== "END") {
+  // 3. Keep slider drags separate from painting, even outside the slider.
+  if (!tutorialOpen && !ignoreInputUntilRelease && draggingSizeSlider && gameState !== "END") {
     updateBrushSize();
-  } else if (mouseIsPressed && gameState !== "END") {
+  } else if (!tutorialOpen && !ignoreInputUntilRelease && mouseIsPressed && gameState !== "END") {
     handleBoardPainting();
   }
 
@@ -114,7 +120,8 @@ function draw() {
   drawToolsUI();
   drawStateTrackerUI();
 
-  if (isInsideBoard(mouseX, mouseY) && gameState !== "END") {
+  // 6. Custom Brush Cursor Preview
+  if (!tutorialOpen && isInsideBoard(mouseX, mouseY) && gameState !== "END") {
     push();
     noFill();
     stroke(activeTool === "eraser" ? 80 : 0);
@@ -125,6 +132,9 @@ function draw() {
 
   if (gameState === "END") {
     drawEndOverlay();
+  }
+  if (tutorialOpen) {
+    drawTutorialOverlay();
   }
 }
 
@@ -177,8 +187,22 @@ function handleBoardPainting() {
 }
 
 function mousePressed() {
+  if (tutorialOpen) {
+    if (mouseX > width / 2 - 90 && mouseX < width / 2 + 90 &&
+        mouseY > height / 2 + 112 - 22 && mouseY < height / 2 + 112 + 22) {
+      tutorialOpen = false;
+      ignoreInputUntilRelease = true;
+    }
+    return;
+  }
+
+  if (mouseX >= 680 && mouseX <= 790 && mouseY >= 10 && mouseY <= 44) {
+    tutorialOpen = true;
+    return;
+  }
+
   if (gameState === "END") {
-    if (dist(mouseX, mouseY, width / 2, height / 2 + 75) < 80) {
+    if (dist(mouseX, mouseY, width / 2, height / 2 + 95) < 80) {
       resetExercise();
     }
     return;
@@ -238,6 +262,16 @@ function mousePressed() {
     mouseY > FINISH_BTN.y - FINISH_BTN.h / 2 &&
     mouseY < FINISH_BTN.y + FINISH_BTN.h / 2
   ) {
+    const total = insideStrokeCount + outsideStrokeCount;
+    passedExercise = total > 0 &&
+      (insideStrokeCount / total) * 100 >= passAccuracy;
+    if (passedExercise && !completionNotified) {
+      completionNotified = true;
+      window.parent.postMessage(
+        "hero-academy-level-completed",
+        window.location.origin
+      );
+    }
     gameState = "END";
     return;
   }
@@ -245,6 +279,57 @@ function mousePressed() {
 
 function mouseReleased() {
   draggingSizeSlider = false;
+  ignoreInputUntilRelease = false;
+}
+
+function drawHowToPlayButton() {
+  const hovering = mouseX >= 680 && mouseX <= 790 && mouseY >= 10 && mouseY <= 44;
+  push();
+  rectMode(CENTER);
+  fill(hovering ? "#3B82F6" : "#52627D");
+  noStroke();
+  rect(735, 27, 105, 30, 7);
+  fill(255);
+  textAlign(CENTER, CENTER);
+  textStyle(BOLD);
+  textSize(12);
+  text("How to Play", 735, 27);
+  pop();
+}
+
+function drawTutorialOverlay() {
+  push();
+  rectMode(CORNER);
+  noStroke();
+  fill(12, 20, 38, 190);
+  rect(0, 0, width, height);
+  rectMode(CENTER);
+  fill(255);
+  stroke(50, 70, 110);
+  strokeWeight(2);
+  rect(width / 2, height / 2, 560, 320, 16);
+  noStroke();
+  fill(35, 54, 91);
+  textAlign(CENTER, CENTER);
+  textStyle(BOLD);
+  textSize(26);
+  text("How to Play: Color in the Lines", width / 2, 135);
+  fill(45);
+  textStyle(NORMAL);
+  textSize(16);
+  text("1. Pick a color from the palette on the left.", width / 2, 185);
+  text("2. Drag over the hero and try to stay inside the outlines.", width / 2, 220);
+  text("3. Use the eraser or Clear / Reset to fix mistakes.", width / 2, 255);
+  text("4. Reach " + passAccuracy + "% accuracy, then press Complete!", width / 2, 290);
+  fill(191, 145, 19);
+  textStyle(BOLD);
+  text("Passing earns " + LEVEL_COMPLETION_REWARD + " coins.", width / 2, 314);
+  fill("#3B82F6");
+  rect(width / 2, height / 2 + 112, 180, 44, 9);
+  fill(255);
+  textSize(16);
+  text("Got it!", width / 2, height / 2 + 112);
+  pop();
 }
 
 function updateBrushSize() {
@@ -260,6 +345,7 @@ function resetExercise() {
   selectedColor = null;
   activeTool = "brush";
   gameState = "NO_COLOR";
+  completionNotified = false;
   feedbackType = "neutral";
   feedbackMessage = "Canvas cleared! Select a color on the left to start.";
 }
@@ -448,7 +534,7 @@ function drawEndOverlay() {
   fill(255);
   stroke(40);
   strokeWeight(3);
-  rect(width / 2, height / 2, 420, 250, 16);
+  rect(width / 2, height / 2, 420, 280, 16);
 
   noStroke();
   fill(25);
@@ -464,6 +550,8 @@ function drawEndOverlay() {
   } else if (passedExercise) {
     fill(30, 140, 60);
     text("Great job! " + accuracy + "% accuracy.", width / 2, height / 2 - 20);
+    fill(191, 145, 19);
+    text("+" + LEVEL_COMPLETION_REWARD + " coins earned!", width / 2, height / 2 + 48);
   } else {
     fill(200, 110, 20);
     text(
@@ -483,11 +571,11 @@ function drawEndOverlay() {
   );
 
   fill("#3B82F6");
-  rect(width / 2, height / 2 + 75, 160, 44, 10);
+  rect(width / 2, height / 2 + 95, 160, 44, 10);
   fill(255);
   textStyle(BOLD);
   textSize(16);
-  text("Try Again", width / 2, height / 2 + 75);
+  text("Try Again", width / 2, height / 2 + 95);
   pop();
 }
 
