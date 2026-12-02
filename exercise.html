@@ -3,31 +3,58 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Superhero Exercise</title>
-    <style>
-      body {
-        align-items: center;
-        background: #f6f7fb;
-        display: flex;
-        justify-content: center;
-        margin: 0;
-        min-height: 100vh;
+    <title>Hero Academy Exercise</title>
+    <link rel="stylesheet" href="./academy.css">
+  </head>
+  <body class="exercise-page">
+    <main id="exercise-stage" aria-label="Exercise"></main>
+    <p id="exercise-status" class="visually-hidden" role="status"></p>
+    <script src="./vendor/p5.min.js"></script>
+    <script>
+      function playExerciseEffect(effect) {
+        const targetOrigin = window.location.protocol === "file:" ? "*" : window.location.origin;
+        window.parent.postMessage({ type: "hero-academy-effect", effect }, targetOrigin);
       }
 
-      canvas {
-        display: block;
+      function reportExerciseAttempt(state) {
+        const targetOrigin = window.location.protocol === "file:" ? "*" : window.location.origin;
+        window.parent.postMessage("hero-academy-attempt-" + state, targetOrigin);
       }
-    </style>
-  </head>
-  <body>
-    <script src="https://cdn.jsdelivr.net/npm/p5@1.11.3/lib/p5.min.js"></script>
-    <script>
+
+      function createExerciseTouchControls() {
+        const controls = document.createElement("div");
+        controls.className = "exercise-touch-controls";
+        const stage = document.getElementById("exercise-stage");
+        stage.after(controls);
+        const reportSize = () => {
+          const mobile = window.matchMedia("(max-width: 700px)").matches;
+          const height = mobile ? Math.ceil(stage.offsetHeight + controls.offsetHeight) : 0;
+          const targetOrigin = window.location.protocol === "file:" ? "*" : window.location.origin;
+          window.parent.postMessage({ type: "hero-academy-exercise-size", height }, targetOrigin);
+        };
+        const observer = new ResizeObserver(reportSize);
+        observer.observe(controls);
+        observer.observe(stage);
+        return controls;
+      }
+
+      function addExerciseButton(container, label, action) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "shell-button";
+        button.textContent = label;
+        button.addEventListener("click", action);
+        container.append(button);
+        return button;
+      }
+
       const exercises = {
         "ColorGame.js": "ColorGame.js",
-        "Crushthevillian.js": "Crushthevillian.js"
+        "Crushthevillian.js": "Crushthevillian.js",
+        "TraceGame.js": "TraceGame.js"
       };
       const requestedExercise = new URLSearchParams(window.location.search).get("sketch");
-      const exerciseFile = exercises[requestedExercise];
+      const exerciseFile = Object.hasOwn(exercises, requestedExercise) ? exercises[requestedExercise] : null;
       const difficulty = new URLSearchParams(window.location.search).get("difficulty");
 
       if (exerciseFile) {
@@ -36,6 +63,7 @@
           : "Normal";
         const script = document.createElement("script");
         script.src = "./" + exerciseFile;
+        document.body.dataset.exercise = requestedExercise === "Crushthevillian.js" ? "rooftop" : "comic";
         document.body.appendChild(script);
       } else {
         document.body.textContent = "Exercise not found.";

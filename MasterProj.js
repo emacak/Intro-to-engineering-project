@@ -1,8 +1,41 @@
 let currentScreen = "menu";
-let clickUsed = false;
 let mainCanvas;
-let exerciseFrame;
-let exerciseBackButton;
+const academyStage = document.getElementById("academy-stage");
+const canvasActions = document.getElementById("canvas-actions");
+const settingsPanel = document.getElementById("academy-settings");
+const exercisePanel = document.getElementById("academy-exercise");
+const exerciseFrame = document.getElementById("exercise-frame");
+const gameTools = document.getElementById("game-tools");
+const difficultyBadge = document.getElementById("game-difficulty");
+const difficultyOptions = document.getElementById("difficulty-options");
+const attemptClock = document.getElementById("attempt-clock");
+const attemptTime = document.getElementById("attempt-time");
+let attemptStartedAt = null;
+let attemptElapsed = 0;
+let attemptRunning = false;
+const exerciseBackButton = document.getElementById("exercise-back");
+const academyStatus = document.getElementById("academy-status");
+const canvasButtons = new Map();
+const reduceCoverMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+const PREFERENCES_KEY = "heroAcademyPreferences";
+const SPIN_DURATION = 1800;
+const EXERCISES = {
+  colorGame: { file: "ColorGame.js", title: "Color in the Lines", layout: "comic",
+    instructions: "Pick a color, then drag to paint inside the picture." },
+  villainGame: { file: "Crushthevillian.js", title: "Crush the Villain", layout: "rooftop",
+    instructions: "Drag both gloves onto their matching dots. Use one finger or two. The first glove stays attached." },
+  traceGame: { file: "TraceGame.js", title: "Trace the Signal", layout: "trace",
+    instructions: "Drag from the bright dot and follow the line. Lift and resume at the bright dot anytime." }
+};
+let activeExercise = null;
+const SCREEN_TITLES = {
+  menu: "Hero Academy",
+  selection: "Choose a Game",
+  typing: "Superhero Typing",
+  typingComplete: "Training complete",
+  cosmetics: "Hero Gear Shop",
+  character: "Create Your Superhero"
+};
 let cinematicStars = [];
 const DISTANT_CITY = [
   { x: 0, w: 92, h: 78 }, { x: 86, w: 74, h: 122 },
@@ -65,31 +98,33 @@ let exerciseRewardReceived = false;
 let typingRewardReceived = false;
 const typingPhrasesByDifficulty = {
   Easy: [
-    "I am a hero.",
-    "Save the day!",
-    "I can be brave.",
-    "Help our city.",
-    "Heroes help."
+    "H", "E", "R", "O", "GO", "RUN", "HELP", "HERO"
   ],
   Normal: [
     "Heroes never give up.",
     "I can save the city!",
     "Courage is my superpower.",
     "Together, we are stronger.",
-    "Every hero starts somewhere."
+    "Every hero starts somewhere.",
+    "A kite is stuck in a tree.",
+    "I can help get the kite down.",
+    "Everyone in the park cheers!"
   ],
   Hard: [
     "A brave hero protects everyone.",
     "Together, we can rescue the city!",
     "Courage grows when we help others.",
     "Use your powers to make a difference.",
-    "The strongest heroes never give up."
+    "The strongest heroes never give up.",
+    "Storm clouds roll across the city.",
+    "Guide everyone safely to the shelter.",
+    "The rescue team is ready for your signal!"
   ]
 };
 const typingChallengeNames = {
-  Easy: "Hero Word Warm-up",
+  Easy: "Hero Letters and Words",
   Normal: "Superhero Sentence Sprint",
-  Hard: "Advanced Rescue Briefing"
+  Hard: "Rescue Briefing · No Key Hints"
 };
 const PASS_ACCURACY_BY_DIFFICULTY = {
   Easy: 70,
@@ -101,7 +136,6 @@ let typingPhraseIndex = 0;
 let typingAnswer = "";
 let typingMessage = "";
 let typingMessageUntil = 0;
-let typingAudioContext;
 let typingCorrectTaps = 0;
 let typingTotalTaps = 0;
 let typingLastAccuracy = 0;
@@ -130,24 +164,20 @@ const characterOptions = {
     { name: "Hero swoop" }, { name: "Short curls" }, { name: "Long waves" }
   ]
 };
-let settings = {
+const settings = {
   name: "",
   sound: true,
+  music: true,
   volume: 100,
-  difficulty: "Normal", 
+  difficulty: "Normal",
   hapticFeedback: true
 };
 
-let nameInputFocused = false;
-const nameInput = {
-  x: 430,
-  y: 115,
-  w: 200,
-  h: 38
-};
-
 function setup() {
+  loadPreferences();
   mainCanvas = createCanvas(800, 500);
+  academyStage.prepend(mainCanvas.elt);
+  mainCanvas.elt.tabIndex = -1;
   cinematicStars = Array.from({ length: 95 }, () => ({
     x: random(width),
     y: random(height),
@@ -155,89 +185,212 @@ function setup() {
     phase: random(TWO_PI),
     speed: random(0.02, 0.06)
   }));
-  mainCanvas.elt.setAttribute("tabindex", "0");
-  mainCanvas.elt.focus();
-  exerciseFrame = createElement("iframe");
-  exerciseFrame.attribute("title", "Superhero exercise");
-  exerciseFrame.attribute("allow", "autoplay");
-  exerciseFrame.style("position", "fixed");
-  exerciseFrame.style("inset", "0");
-  exerciseFrame.style("width", "100vw");
-  exerciseFrame.style("height", "100vh");
-  exerciseFrame.style("border", "0");
-  exerciseFrame.style("z-index", "10");
-  exerciseFrame.hide();
-  window.addEventListener("message", (event) => {
-    const expectedOrigin = window.location.protocol === "file:"
-      ? "null"
-      : window.location.origin;
-    if (
-      event.origin !== expectedOrigin ||
-      event.source !== exerciseFrame.elt.contentWindow ||
-      event.data !== "hero-academy-level-completed" ||
-      exerciseRewardReceived
-    ) {
-      return;
-    }
-
-    exerciseRewardReceived = true;
-    awardCoins(LEVEL_COMPLETION_REWARD);
-  });
-
-  exerciseBackButton = createButton("Back to games");
-  exerciseBackButton.style("position", "fixed");
-  exerciseBackButton.style("left", "16px");
-  exerciseBackButton.style("top", "16px");
-  exerciseBackButton.style("z-index", "11");
-  exerciseBackButton.style("padding", "10px 16px");
-  exerciseBackButton.style("border", "0");
-  exerciseBackButton.style("border-radius", "8px");
-  exerciseBackButton.style("background", "#3a60c4");
-  exerciseBackButton.style("color", "white");
-  exerciseBackButton.style("font-size", "16px");
-  exerciseBackButton.style("cursor", "pointer");
-  exerciseBackButton.mousePressed(exitExercise);
-  exerciseBackButton.hide();
-
   textAlign(CENTER, CENTER);
   rectMode(CENTER);
-
-  // Keyboard shortcuts and name entry outside the typing exercise.
-  window.addEventListener("keydown", (e) => {
-    if (currentScreen === "typing" || currentScreen === "typingComplete") {
+  setupSettings();
+  function startAudio(event) {
+    if (event.type === "keydown" && (event.repeat || event.key === "Escape")) return;
+    academyAudio.unlock(settings).then((running) => {
+      if (!running) return;
+      document.removeEventListener("click", startAudio, true);
+      document.removeEventListener("keydown", startAudio, true);
+    });
+  }
+  document.addEventListener("click", startAudio, true);
+  document.addEventListener("keydown", startAudio, true);
+  document.getElementById("sound-check").addEventListener("click", async () => {
+    const status = document.getElementById("sound-check-status");
+    status.hidden = false;
+    const running = await academyAudio.unlock(settings);
+    if (!running) {
+      status.textContent = "The browser could not start audio. Check whether this tab is muted, then retry.";
       return;
     }
+    settings.sound = true;
+    if (settings.volume === 0) settings.volume = 60;
+    academyAudio.update(settings);
+    savePreferences();
+    if (!settingsPanel.hidden) syncSettings();
+    academyAudio.play("complete");
+    status.textContent = "Test chime played. If it was silent, check your tab and device volume.";
+  });
+  setupFullscreen();
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) pauseAttemptClock();
+    else if (attemptRunning) attemptStartedAt = performance.now();
+  });
+  window.setInterval(updateAttemptClock, 250);
+  exerciseBackButton.addEventListener("click", exitExercise);
+  difficultyBadge.addEventListener("click", () => setDifficultyOptions(difficultyOptions.hidden));
+  difficultyOptions.addEventListener("click", (event) => {
+    const difficulty = event.target.dataset.difficulty;
+    if (!difficulty) return;
+    setDifficultyOptions(false, true);
+    if (difficulty === settings.difficulty) return;
+    setDifficulty(difficulty);
+    if (activeExercise) enterExercise(activeExercise);
+    else useButton("restartTyping");
+    difficultyBadge.focus({ preventScroll: true });
+    announce(settings.difficulty + " difficulty. New game started.");
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (!gameTools.contains(event.target)) setDifficultyOptions(false);
+  });
+  window.addEventListener("blur", () => setDifficultyOptions(false));
+  setScreen("menu", false);
 
-    if (e.key === "Escape" && currentScreen !== "menu") {
-      currentScreen = "menu";
-      nameInputFocused = false;
+  window.addEventListener("message", (event) => {
+    const expectedOrigin = window.location.protocol === "file:" ? "null" : window.location.origin;
+    if (exercisePanel.hidden || event.origin !== expectedOrigin ||
+        event.source !== exerciseFrame.contentWindow) return;
+    if (event.data === "hero-academy-attempt-finished") {
+      stopAttemptClock();
       return;
     }
-
-    if (currentScreen !== "settings" || !nameInputFocused) {
+    if (event.data === "hero-academy-attempt-restarted") {
+      startAttemptClock();
       return;
     }
-
-    if (e.key === "Backspace" || e.key === "Delete" || e.keyCode === 8) {
-      e.preventDefault();
-      settings.name = settings.name.slice(0, -1);
+    if (event.data?.type === "hero-academy-exercise-size") {
+      const height = event.data.height;
+      if (Number.isInteger(height) && height >= 0 && height < 2000) {
+        exerciseFrame.style.height = height ? height + "px" : "";
+      }
       return;
     }
-
-    if (e.key === "Enter") {
-      e.preventDefault();
-      nameInputFocused = false;
+    if (event.data?.type === "hero-academy-effect") {
+      if (event.data.effect === "patrolVictory" && activeExercise === "villainGame") academyAudio.celebratePatrol();
+      else academyAudio.play(event.data.effect);
       return;
     }
+    if (event.data !== "hero-academy-level-completed" || exerciseRewardReceived) return;
+    exerciseRewardReceived = true;
+    awardCoins(LEVEL_COMPLETION_REWARD);
+    announce("Mission complete. You earned " + LEVEL_COMPLETION_REWARD + " coins.");
+  });
 
-    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && settings.name.length < 24) {
-      e.preventDefault();
-      settings.name += e.key;
+  window.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !difficultyOptions.hidden) {
+      event.preventDefault();
+      setDifficultyOptions(false, true);
+      return;
+    }
+    if (event.target instanceof HTMLElement && gameTools.contains(event.target)) return;
+    if (event.target instanceof HTMLSelectElement) return;
+    const nativeButtonKey = event.target instanceof HTMLButtonElement &&
+      (event.key === "Enter" || event.key === " ");
+    if (nativeButtonKey) return;
+    if (currentScreen === "typing") {
+      handleTypingKeydown(event);
+    } else if (currentScreen === "typingComplete" && event.key === "Enter" && !event.repeat) {
+      event.preventDefault();
+      useButton("restartTyping");
+    } else if (event.key === "Escape" && currentScreen !== "menu" && exercisePanel.hidden) {
+      setScreen(currentScreen === "typingComplete" ? "selection" : "menu");
     }
   });
 }
 
+function setDifficultyOptions(open, restoreFocus = false) {
+  difficultyOptions.hidden = !open;
+  difficultyBadge.setAttribute("aria-expanded", String(open));
+  if (restoreFocus) difficultyBadge.focus({ preventScroll: true });
+}
+
+// Count elapsed play without imposing a deadline or using time to award coins.
+function updateAttemptClock() {
+  const elapsed = attemptElapsed + (attemptStartedAt === null ? 0 : performance.now() - attemptStartedAt);
+  const seconds = Math.floor(elapsed / 1000);
+  const display = Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+  if (attemptTime.textContent !== display) {
+    attemptTime.dateTime = "PT" + seconds + "S";
+    attemptTime.textContent = display;
+  }
+}
+
+function pauseAttemptClock() {
+  if (attemptStartedAt !== null) attemptElapsed += performance.now() - attemptStartedAt;
+  attemptStartedAt = null;
+}
+
+function stopAttemptClock() {
+  pauseAttemptClock();
+  attemptRunning = false;
+  updateAttemptClock();
+}
+
+function startAttemptClock() {
+  attemptElapsed = 0;
+  attemptRunning = true;
+  attemptStartedAt = document.hidden ? null : performance.now();
+  updateAttemptClock();
+}
+
+function setScreen(screen, moveFocus = true) {
+  const changed = currentScreen !== screen;
+  if (changed && moveFocus && screen !== "typingComplete") academyAudio.play("tap");
+  currentScreen = screen;
+  const inExercise = screen === "exercise";
+  academyStage.dataset.screen = screen;
+  academyAudio.setScore(inExercise ? activeExercise : screen.startsWith("typing") ? "typing" : "academy");
+  const inSettings = screen === "settings";
+  document.getElementById("typing-touch-prompt").hidden = screen !== "typing";
+  const inGame = inExercise || screen === "typing" || screen === "typingComplete";
+  attemptClock.hidden = !inGame;
+  if (!inGame || screen === "typingComplete") stopAttemptClock();
+  gameTools.hidden = !inGame;
+  setDifficultyOptions(false);
+  if (inExercise) {
+    const viewport = document.getElementById("exercise-viewport");
+    if (gameTools.parentElement !== viewport) viewport.prepend(gameTools);
+  } else if (gameTools.nextElementSibling !== academyStage) {
+    academyStage.before(gameTools);
+  }
+  difficultyBadge.textContent = settings.difficulty;
+  difficultyBadge.setAttribute("aria-label", "Difficulty: " + settings.difficulty);
+  for (const button of difficultyOptions.querySelectorAll("[data-difficulty]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.difficulty === settings.difficulty));
+  }
+  settingsPanel.hidden = !inSettings;
+  exercisePanel.hidden = !inExercise;
+  mainCanvas.elt.hidden = inExercise || inSettings;
+  canvasActions.hidden = mainCanvas.elt.hidden;
+  if (SCREEN_TITLES[screen]) mainCanvas.elt.setAttribute("aria-label", SCREEN_TITLES[screen]);
+  if (!changed || !moveFocus) return;
+  if (inSettings) {
+    syncSettings();
+    document.getElementById("settings-back").focus({ preventScroll: true });
+  } else if (inExercise) {
+    exerciseBackButton.focus({ preventScroll: true });
+  } else {
+    mainCanvas.elt.focus({ preventScroll: true });
+  }
+}
+
+function announce(message) {
+  academyStatus.textContent = message;
+}
+
+function setupFullscreen() {
+  const button = document.getElementById("fullscreen-toggle");
+  if (!document.fullscreenEnabled) return;
+  button.hidden = false;
+  button.addEventListener("click", async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    } catch {
+      announce("Full screen is unavailable in this window.");
+    }
+  });
+  document.addEventListener("fullscreenchange", () => {
+    button.textContent = document.fullscreenElement ? "Exit full screen" : "Full screen";
+  });
+}
+
 function draw() {
+  if (cosmeticSpinInProgress && millis() - cosmeticSpinStartedAt >= SPIN_DURATION) finishCosmeticSpin();
+
   if (currentScreen === "menu") {
     drawMenu();
   } else if (currentScreen === "selection") {
@@ -250,49 +403,92 @@ function draw() {
     drawCosmetics();
   } else if (currentScreen === "character") {
     drawCharacter();
-  } else if (currentScreen === "settings") {
-    drawSettings();
   }
 
-  if (!mouseIsPressed) {
-    clickUsed = false;
+  for (const [key, entry] of canvasButtons) {
+    if (entry.frame === frameCount) continue;
+    if (document.activeElement === entry.button && !mainCanvas.elt.hidden) {
+      mainCanvas.elt.focus({ preventScroll: true });
+    }
+    entry.button.remove();
+    canvasButtons.delete(key);
   }
+}
+
+// Draw buttons on the canvas and give them native pointer and keyboard targets.
+function registerCanvasButton(x, y, w, h, label, action, options = {}) {
+  const key = currentScreen + ":" + x + ":" + y;
+  let entry = canvasButtons.get(key);
+  if (!entry) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "canvas-action";
+    button.style.left = 100 * x / width + "%";
+    button.style.top = 100 * y / height + "%";
+    button.style.width = 100 * w / width + "%";
+    button.style.height = 100 * h / height + "%";
+    entry = { button };
+    button.addEventListener("click", (event) => {
+      entry.action();
+      if (event.detail > 0 && currentScreen === "typing" && !typingTutorialOpen) {
+        mainCanvas.elt.focus({ preventScroll: true });
+      }
+    });
+    canvasActions.append(button);
+    canvasButtons.set(key, entry);
+  }
+  entry.frame = frameCount;
+  entry.action = action;
+  const accessibleLabel = options.label || label;
+  if (entry.button.getAttribute("aria-label") !== accessibleLabel) {
+    entry.button.setAttribute("aria-label", accessibleLabel);
+  }
+  if (typeof options.pressed === "boolean") {
+    const pressed = String(options.pressed);
+    if (entry.button.getAttribute("aria-pressed") !== pressed) entry.button.setAttribute("aria-pressed", pressed);
+  }
+  entry.button.disabled = Boolean(options.disabled);
+  const mobileLabel = options.touchLabel || accessibleLabel;
+  if (entry.button.textContent !== mobileLabel) entry.button.textContent = mobileLabel;
+  entry.button.classList.toggle("typing-touch-key", Boolean(options.touchKey));
+  entry.button.classList.toggle("typing-touch-row-start", Boolean(options.touchRowStart));
+  entry.button.classList.toggle("typing-touch-next", Boolean(options.touchNext));
+  return !entry.button.disabled && entry.button.matches(":hover");
 }
 
 function drawMenu() {
   drawCinematicMenuBackground();
+  push();
+  fill(14, 24, 47, 156);
+  stroke("#5b719a");
+  rect(400, 250, 768, 466, 22);
+  drawStudioPanel(137, 307, 214, 263, color(36, 54, 85, 150), "#4a5f86", 16);
+  drawStudioPanel(663, 307, 214, 263, color(67, 49, 96, 155), "#685795", 16);
+  drawStudioPanel(400, 312, 270, 274, color(12, 21, 43, 220), "#43577e", 18);
+  pop();
+
+  drawComicBurst(137, 289, 83, color("#ffd46d"));
+  drawSuperhero(137, 301, 1.18);
+  drawComicBurst(663, 289, 83, color("#ae91f7"));
+  drawVillain(663, 301, 1.11);
+  drawPlayfulTitle("Hero Academy", 400, 91);
 
   push();
-  translate(width / 2, height / 2);
   noStroke();
-  fill(31, 40, 62, 180);
-  rect(0, 0, width - 40, height - 40, 16);
-  pop();
-
-  drawComicBurst(135, 255, 95, color(255, 205, 75));
-  drawSuperhero(135, 270, 1.25);
-  drawComicBurst(665, 255, 95, color(150, 110, 235));
-  drawVillain(665, 270, 1.15);
-
-  push();
-  drawPlayfulTitle("Hero Academy", width / 2, 90);
-  let displayName = settings.name.trim() !== "" ? settings.name : "Player";
-  pop();
-
-  push();
-  translate(width / 2, 140);
+  textFont("system-ui");
   textSize(16);
-  fill(180, 195, 220);
-  text("Welcome back, " + displayName + "! Train your super skills", 0, 0);
+  fill("#dce6ff");
+  const nickname = settings.name.trim();
+  text(nickname ? "Welcome, " + nickname + "!" : "Train your super skills", 400, 139);
   pop();
 
-  drawUIButton(width / 2, 220, 220, 50, "Start", "selection");
-  drawUIButton(width / 2, 290, 220, 50, "Character", "character");
-  drawUIButton(width / 2, 360, 220, 50, "Cosmetics", "cosmetics");
-  drawUIButton(width / 2, 430, 220, 50, "Settings", "settings");
-  drawWallet(700, 42);
+  drawCharacterChoice(400, 220, 224, 52, "Start Training", true, () => useButton("selection"), { size: 18 });
+  drawCharacterChoice(400, 283, 224, 43, "Character", false, () => useButton("character"), { size: 16 });
+  drawCharacterChoice(400, 342, 224, 43, "Hero Gear Shop", false, () => useButton("cosmetics"), { size: 16 });
+  drawCharacterChoice(400, 401, 224, 43, "Settings", false, () => useButton("settings"), { size: 16 });
+  drawStudioPanel(696, 42, 146, 35, "#162441", "#5b6486", 17);
+  drawWallet(696, 42);
 }
-
 function drawCinematicMenuBackground() {
   push();
   rectMode(CORNER);
@@ -426,8 +622,9 @@ function drawAnimatedCape(x, y, capeWidth, capeHeight, capeColor, accentColor, p
   const half = capeWidth / 2;
   push();
   translate(x, y);
-  noStroke();
-  fill(accentColor);
+  stroke("#18243e");
+  strokeWeight(1.35);
+  gearGradient(accentColor, 0, capeHeight);
   beginShape();
   vertex(-half * 0.32, 0);
   vertex(half * 0.32, 0);
@@ -439,7 +636,8 @@ function drawAnimatedCape(x, y, capeWidth, capeHeight, capeColor, accentColor, p
   vertex(-half - tip * 0.35, capeHeight);
   vertex(-half * 0.69 - tip * 0.2, capeHeight * 0.18);
   endShape(CLOSE);
-  fill(capeColor);
+  noStroke();
+  gearGradient(capeColor, 0, capeHeight);
   beginShape();
   vertex(-half * 0.24, capeHeight * 0.05);
   vertex(half * 0.23, capeHeight * 0.05);
@@ -458,523 +656,628 @@ function drawAnimatedCape(x, y, capeWidth, capeHeight, capeColor, accentColor, p
     -half * 0.04 + tip * 0.2, capeHeight * 0.65, -half * 0.12 + tip * 0.3, capeHeight * 0.83);
   bezier(half * 0.18, capeHeight * 0.2, half * 0.3, capeHeight * 0.42,
     half * 0.04 + tip * 0.5, capeHeight * 0.65, half * 0.12 + tip * 0.55, capeHeight * 0.81);
+  stroke(255, 229, 170, 185);
+  drawingContext.setLineDash([2, 2]);
+  bezier(-half * 0.72, capeHeight * 0.83, -half * 0.31, capeHeight * 0.69,
+    half * 0.24, capeHeight * 0.93, half * 0.72 + tip, capeHeight * 0.8);
+  drawingContext.setLineDash([]);
+  noStroke();
+  fill("#fff1bd");
+  circle(-half * 0.2, capeHeight * 0.1, Math.max(3, capeWidth * 0.065));
+  circle(half * 0.2, capeHeight * 0.1, Math.max(3, capeWidth * 0.065));
+  pop();
+}
+
+function drawMascotCape(x, y, direction, colors, phase) {
+  const flutter = sin(frameCount * 0.075 + phase) * 6;
+  push();
+  translate(x, y);
+  scale(direction, 1);
+  stroke(colors.outline);
+  strokeWeight(2.5);
+  fill(colors.shade);
+  beginShape();
+  vertex(-13, 0);
+  bezierVertex(-42, -3, -41, 45, -79, 78 + flutter);
+  bezierVertex(-55, 76 + flutter, -42, 91, -14, 88);
+  bezierVertex(-10, 59, 17, 32, 19, 6);
+  endShape(CLOSE);
+  noStroke();
+  fill(colors.light);
+  beginShape();
+  vertex(-16, 5);
+  bezierVertex(-37, 7, -42, 54, -68, 74 + flutter);
+  bezierVertex(-50, 74 + flutter, -42, 80, -34, 81);
+  bezierVertex(-36, 53, -8, 24, -9, 5);
+  endShape(CLOSE);
   pop();
 }
 
 function drawSuperhero(x, y, scaleFactor) {
   push();
-  translate(x, y);
-  translate(0, sin(frameCount * 0.045) * 1.5);
+  translate(x, y + sin(frameCount * 0.045) * 1.5);
   scale(scaleFactor);
   rectMode(CENTER);
-  stroke("#17233E");
-  strokeWeight(3);
   strokeJoin(ROUND);
   strokeCap(ROUND);
+  const ink = "#142444";
 
   noStroke();
-  fill(8, 13, 30, 95);
-  ellipse(0, 71, 108, 15);
+  fill(8, 13, 30, 100);
+  ellipse(0, 72, 92, 12);
+  drawMascotCape(-5, -29, 1, {
+    outline: "#551e45", shade: "#b32e55", light: "#f05370"
+  }, 0);
 
-  drawAnimatedCape(-39, -33, 112, 99, "#EF496E", "#A82D56", 0);
-
-  stroke("#17233E");
-  strokeWeight(3);
-  fill("#1E3D75");
-  quad(-27, 12, -3, 15, -8, 53, -30, 51);
-  quad(3, 15, 27, 12, 30, 51, 8, 53);
-  fill("#4F82C9");
-  triangle(-29, 47, -8, 48, -12, 60);
-  triangle(8, 48, 29, 47, 12, 60);
-  fill("#182744");
+  // Legs and boots
+  stroke(ink);
+  strokeWeight(2.5);
+  fill("#2455a1");
+  quad(-22, 15, 0, 22, -8, 54, -27, 53);
+  quad(0, 22, 22, 14, 29, 53, 9, 55);
+  fill("#163260");
   beginShape();
-  vertex(-31, 49);
-  vertex(-8, 50);
-  vertex(-8, 69);
-  vertex(-39, 69);
-  vertex(-42, 64);
-  vertex(-30, 60);
+  vertex(-27, 47);
+  vertex(-7, 50);
+  vertex(-8, 66);
+  bezierVertex(-11, 72, -29, 70, -37, 70);
+  bezierVertex(-41, 66, -36, 62, -28, 60);
   endShape(CLOSE);
   beginShape();
-  vertex(8, 50);
-  vertex(31, 49);
-  vertex(30, 60);
-  vertex(42, 64);
-  vertex(39, 69);
-  vertex(8, 69);
+  vertex(9, 50);
+  vertex(29, 47);
+  vertex(31, 60);
+  bezierVertex(40, 61, 43, 67, 38, 70);
+  vertex(12, 70);
+  endShape(CLOSE);
+  stroke("#6ab8ed");
+  line(-25, 51, -11, 53);
+  line(13, 53, 26, 51);
+
+  // Bent arm and raised fist
+  stroke(ink);
+  strokeWeight(2.5);
+  fill("#3477ce");
+  beginShape();
+  vertex(-20, -31);
+  bezierVertex(-38, -34, -40, -15, -49, -6);
+  bezierVertex(-55, 2, -42, 15, -28, 12);
+  vertex(-21, 0);
+  vertex(-33, -5);
+  vertex(-17, -17);
+  endShape(CLOSE);
+  beginShape();
+  vertex(20, -31);
+  bezierVertex(32, -34, 37, -21, 43, -26);
+  vertex(48, -49);
+  vertex(63, -45);
+  bezierVertex(63, -17, 52, -4, 41, -5);
+  bezierVertex(31, -5, 22, -12, 16, -17);
+  endShape(CLOSE);
+  push();
+  translate(55, -50);
+  rotate(0.2);
+  fill("#183463");
+  rect(0, 0, 22, 26, 7);
+  noStroke();
+  fill("#ffcb59");
+  rect(0, 8, 18, 5, 2);
+  fill("#5483bc");
+  rect(1, -6, 11, 3, 2);
+  pop();
+
+  // Suit, belt and lightning insignia
+  fill("#3477ce");
+  beginShape();
+  vertex(-21, -31);
+  bezierVertex(-13, -39, 15, -39, 24, -30);
+  bezierVertex(32, -20, 27, -1, 22, 13);
+  vertex(22, 23);
+  quadraticVertex(0, 29, -22, 23);
+  vertex(-23, 12);
+  bezierVertex(-26, -1, -31, -20, -21, -31);
   endShape(CLOSE);
   noStroke();
-  fill("#94B4E6");
-  rect(-22, 63, 16, 4, 2);
-  rect(22, 63, 16, 4, 2);
-
-  stroke("#17233E");
-  strokeWeight(3);
-  fill("#244B89");
-  quad(-27, -29, -12, -24, -34, -2, -48, -9);
-  quad(-48, -9, -34, -2, -21, -19, -31, -30);
-  fill("#172B50");
-  rect(-39, -7, 18, 10, 4);
-  fill("#D7E5F8");
-  rect(-39, -9, 17, 3, 2);
-  fill("#244B89");
-  quad(25, -30, 38, -41, 46, -32, 35, -15);
-  quad(35, -15, 46, -32, 36, -58, 25, -50);
-  fill("#172B50");
-  rect(40, -26, 18, 10, 4);
-  fill("#D7E5F8");
-  rect(39, -28, 17, 3, 2);
-  fill("#243F70");
-  beginShape();
-  vertex(26, -48);
-  vertex(37, -58);
-  vertex(44, -72);
-  vertex(37, -85);
-  vertex(24, -78);
-  vertex(22, -63);
-  endShape(CLOSE);
-  fill("#182744");
-  rect(33, -55, 17, 8, 3);
-  fill("#F4C653");
-  rect(39, -56, 8, 3, 2);
-
-  stroke("#17233E");
-  strokeWeight(3);
-  fill("#2861A5");
-  beginShape();
-  vertex(-26, -35);
-  vertex(-14, -43);
-  vertex(14, -43);
-  vertex(27, -35);
-  vertex(31, -5);
-  vertex(22, 21);
-  vertex(0, 31);
-  vertex(-23, 21);
-  vertex(-31, -5);
-  endShape(CLOSE);
-  fill("#4382C4");
-  quad(-20, -32, -6, -37, -6, 9, -20, 14);
-  quad(6, -37, 20, -32, 20, 14, 6, 9);
-  fill("#17325B");
-  triangle(-31, -27, -25, -43, -11, -34);
-  triangle(31, -27, 25, -43, 11, -34);
-  fill("#F4C653");
-  beginShape();
-  vertex(0, -28);
-  vertex(16, -13);
-  vertex(12, 5);
-  vertex(0, 18);
-  vertex(-12, 5);
-  vertex(-16, -13);
-  endShape(CLOSE);
+  fill("#2455a1");
+  quad(17, -29, 25, -22, 19, 18, 9, 18);
+  fill("#72baee");
+  quad(-22, -23, -15, -30, -11, 11, -18, 15);
+  fill("#ffd366");
+  rect(0, 19, 45, 8, 3);
+  stroke(ink);
+  fill("#ffdf85");
+  rect(0, 19, 13, 10, 3);
+  fill("#183463");
+  ellipse(0, -9, 32, 32);
   noStroke();
-  fill("#2861A5");
+  fill("#ffe17d");
   beginShape();
-  vertex(0, -21);
-  vertex(10, -12);
-  vertex(7, 2);
-  vertex(0, 10);
-  vertex(-7, 2);
-  vertex(-10, -12);
+  vertex(3, -23);
+  vertex(-10, -7);
+  vertex(-2, -7);
+  vertex(-5, 4);
+  vertex(10, -13);
+  vertex(2, -13);
   endShape(CLOSE);
-  fill("#FFF0A4");
-  beginShape();
-  vertex(2, -15);
-  vertex(7, -11);
-  vertex(2, -5);
-  vertex(7, -5);
-  vertex(-2, 4);
-  vertex(0, -3);
-  vertex(-5, -3);
-  endShape(CLOSE);
-  fill("#D8B54A");
-  rect(0, 23, 48, 9, 3);
-  fill("#F4C653");
-  rect(0, 23, 13, 12, 3);
-  circle(0, 23, 4);
-
-  stroke("#17233E");
-  strokeWeight(3);
-  fill("#F1B28A");
-  ellipse(0, -58, 45, 50);
-  fill("#2861A5");
-  beginShape();
-  vertex(-23, -66);
-  vertex(-18, -83);
-  vertex(-8, -75);
-  vertex(0, -90);
-  vertex(8, -75);
-  vertex(18, -83);
-  vertex(23, -66);
-  vertex(16, -70);
-  vertex(0, -66);
-  vertex(-16, -70);
-  endShape(CLOSE);
-  fill("#102345");
-  quad(-22, -61, -3, -64, -8, -53, -19, -52);
-  quad(22, -61, 3, -64, 8, -53, 19, -52);
+  stroke(ink);
+  fill("#183463");
+  rect(-28, 3, 19, 15, 6);
   noStroke();
-  fill("#CFE9FF");
-  quad(-19, -60, -8, -61, -11, -57, -18, -56);
-  quad(19, -60, 8, -61, 11, -57, 18, -56);
-  stroke("#17233E");
+  fill("#ffcb59");
+  rect(-32, 3, 4, 9, 2);
+
+  // Face and swept hair
+  stroke(ink);
+  strokeWeight(2.5);
+  fill("#eaa47c");
+  ellipse(-24, -53, 11, 15);
+  ellipse(24, -53, 11, 15);
+  fill("#ffbf91");
+  beginShape();
+  vertex(-24, -66);
+  quadraticVertex(0, -83, 24, -67);
+  vertex(24, -48);
+  bezierVertex(23, -35, 15, -29, 0, -29);
+  bezierVertex(-15, -29, -23, -36, -24, -49);
+  endShape(CLOSE);
+  fill("#35253b");
+  beginShape();
+  vertex(-25, -56);
+  bezierVertex(-33, -71, -27, -84, -13, -88);
+  bezierVertex(-4, -90, 7, -83, 22, -93);
+  quadraticVertex(26, -86, 20, -80);
+  quadraticVertex(32, -81, 24, -58);
+  vertex(18, -66);
+  quadraticVertex(7, -75, -16, -65);
+  endShape(CLOSE);
+  noFill();
+  stroke("#89506a");
   strokeWeight(2);
-  noFill();
-  arc(0, -45, 15, 7, 0, PI);
+  bezier(-20, -78, -11, -87, 2, -76, 13, -82);
   noStroke();
-  fill("#F28C83");
-  circle(-15, -45, 5);
-  circle(15, -45, 5);
-  fill("#F4C653");
-  noStroke();
-  circle(-21, -55, 5);
-  circle(21, -55, 5);
-
-  stroke("#91C5F5");
-  strokeWeight(1.5);
-  noFill();
-  bezier(-22, -30, -17, -16, -18, 1, -12, 14);
-  bezier(22, -30, 17, -16, 18, 1, 12, 14);
-  bezier(-29, -26, -21, -32, -15, -29, -10, -25);
-  bezier(29, -26, 21, -32, 15, -29, 10, -25);
-  line(-28, 3, -19, 9);
-  line(28, 3, 19, 9);
-  stroke("#F4C653");
-  strokeWeight(1.25);
-  line(-7, 18, -12, 8);
-  line(7, 18, 12, 8);
-  line(-27, 38, -11, 40);
-  line(27, 38, 11, 40);
-  noStroke();
-  fill("#9ED8FF");
-  circle(-30, -27, 3);
-  circle(30, -27, 3);
-  fill("#F8D878");
-  circle(-17, 7, 2.5);
-  circle(17, 7, 2.5);
+  fill("#17335c");
+  beginShape();
+  vertex(-25, -61);
+  quadraticVertex(-12, -65, 0, -60);
+  quadraticVertex(12, -65, 25, -61);
+  vertex(21, -49);
+  quadraticVertex(13, -44, 1, -53);
+  quadraticVertex(-13, -44, -21, -49);
+  endShape(CLOSE);
+  fill("#f3f8ff");
+  ellipse(-12, -55, 13, 7);
+  ellipse(12, -55, 13, 7);
+  fill("#183463");
+  circle(-10, -55, 4);
+  circle(14, -55, 4);
+  fill("#f18d79");
+  ellipse(-17, -44, 6, 3);
+  ellipse(17, -44, 6, 3);
+  fill("#603349");
+  arc(1, -42, 16, 13, 0, PI, CHORD);
+  fill("#fff2de");
+  arc(1, -42, 13, 5, 0, PI, CHORD);
   pop();
 }
 
 function drawVillain(x, y, scaleFactor) {
   push();
-  translate(x, y);
-  translate(0, sin(frameCount * 0.05 + 1) * 1.2);
+  translate(x, y + sin(frameCount * 0.05 + 1) * 1.2);
   scale(scaleFactor);
   rectMode(CENTER);
-  stroke("#211A3A");
-  strokeWeight(3);
   strokeJoin(ROUND);
   strokeCap(ROUND);
+  const ink = "#21182f";
 
   noStroke();
   fill(7, 8, 24, 100);
-  ellipse(0, 70, 108, 15);
+  ellipse(0, 72, 94, 12);
+  drawMascotCape(5, -31, -1, {
+    outline: "#301c4e", shade: "#683ea0", light: "#a475d6"
+  }, 2);
 
-  drawAnimatedCape(-39, -33, 112, 99, "#9A78E8", "#58399A", 2);
+  // Wide shoulders, narrow stance, and angular gauntlets
+  stroke(ink);
+  strokeWeight(2.5);
+  fill("#3e315b");
+  quad(-22, 13, 0, 22, -8, 55, -25, 53);
+  quad(0, 22, 22, 13, 25, 53, 8, 55);
+  fill("#26233f");
+  quad(-25, 48, -8, 50, -7, 69, -35, 69);
+  quad(8, 50, 25, 48, 35, 69, 7, 69);
+  fill("#9d77bc");
+  quad(-25, 51, -12, 52, -12, 56, -27, 55);
+  quad(12, 52, 25, 51, 27, 55, 12, 56);
 
-  stroke("#211A3A");
-  strokeWeight(3);
-  fill("#34314F");
-  quad(-28, 12, -4, 15, -8, 52, -30, 50);
-  quad(4, 15, 28, 12, 30, 50, 8, 52);
-  fill("#19182F");
+  fill("#584075");
+  quad(-28, -30, -14, -24, -28, 8, -44, 3);
+  quad(14, -24, 28, -30, 44, 3, 28, 8);
+  fill("#312447");
+  quad(-39, -4, -29, 2, -33, 19, -49, 14);
+  quad(29, 2, 39, -4, 49, 14, 33, 19);
+  stroke("#b68cdb");
+  strokeWeight(2);
+  line(-44, 3, -35, 7);
+  line(35, 7, 44, 3);
+
+  stroke(ink);
+  strokeWeight(2.5);
+  fill("#644889");
   beginShape();
-  vertex(-31, 49);
-  vertex(-8, 50);
-  vertex(-9, 69);
-  vertex(-40, 69);
-  vertex(-43, 63);
-  vertex(-30, 59);
+  vertex(-30, -34);
+  vertex(-13, -40);
+  vertex(13, -40);
+  vertex(30, -34);
+  vertex(37, -21);
+  vertex(24, -14);
+  vertex(18, 19);
+  vertex(0, 26);
+  vertex(-18, 19);
+  vertex(-24, -14);
+  vertex(-37, -21);
   endShape(CLOSE);
-  beginShape();
-  vertex(8, 50);
-  vertex(31, 49);
-  vertex(30, 59);
-  vertex(43, 63);
-  vertex(40, 69);
-  vertex(9, 69);
-  endShape(CLOSE);
-  fill("#B077D5");
   noStroke();
-  rect(-23, 63, 14, 3, 2);
-  rect(23, 63, 14, 3, 2);
+  fill("#3e315b");
+  quad(-22, -23, -8, -26, -7, 13, -17, 16);
+  quad(8, -26, 22, -23, 17, 16, 7, 13);
+  fill("#b68cdb");
+  triangle(-31, -22, -27, -31, -13, -33);
+  triangle(31, -22, 27, -31, 13, -33);
+  fill("#292039");
+  quad(-19, 15, 19, 15, 18, 21, -18, 21);
+  fill("#221e37");
+  quad(0, -23, 14, -8, 0, 8, -14, -8);
+  fill("#87ebbd");
+  quad(0, -19, 9, -8, 0, 3, -9, -8);
+  fill("#d7ffe4");
+  triangle(0, -17, 0, -8, -7, -8);
 
-  stroke("#211A3A");
-  strokeWeight(3);
-  fill("#50366F");
-  quad(-27, -30, -12, -24, -35, -3, -48, -11);
-  quad(27, -30, 12, -24, 35, -3, 48, -11);
-  fill("#211A3A");
-  rect(-43, -8, 17, 12, 4);
-  rect(43, -8, 17, 12, 4);
-  fill("#A75CDB");
-  rect(-43, -10, 14, 3, 2);
-  rect(43, -10, 14, 3, 2);
-  fill("#50366F");
-  beginShape();
-  vertex(-45, -8);
-  vertex(-55, -17);
-  vertex(-54, -29);
-  vertex(-42, -33);
-  vertex(-34, -25);
-  vertex(-37, -12);
-  endShape(CLOSE);
-  beginShape();
-  vertex(45, -8);
-  vertex(55, -17);
-  vertex(54, -29);
-  vertex(42, -33);
-  vertex(34, -25);
-  vertex(37, -12);
-  endShape(CLOSE);
-
-  stroke("#211A3A");
-  strokeWeight(3);
-  fill("#34264F");
+  // Horned hood frames the face
+  stroke(ink);
+  strokeWeight(2.5);
+  fill("#4a326d");
   beginShape();
   vertex(-27, -36);
-  vertex(-15, -44);
-  vertex(15, -44);
-  vertex(27, -36);
-  vertex(34, -9);
-  vertex(23, 18);
-  vertex(0, 29);
-  vertex(-23, 18);
-  vertex(-34, -9);
+  quadraticVertex(-34, -51, -31, -66);
+  quadraticVertex(-43, -76, -40, -96);
+  quadraticVertex(-34, -83, -18, -80);
+  quadraticVertex(0, -90, 18, -80);
+  quadraticVertex(34, -83, 40, -96);
+  quadraticVertex(43, -76, 31, -66);
+  quadraticVertex(34, -51, 27, -36);
+  quadraticVertex(0, -22, -27, -36);
   endShape(CLOSE);
-  fill("#493365");
-  quad(-22, -32, -5, -37, -7, 9, -21, 14);
-  quad(5, -37, 22, -32, 21, 14, 7, 9);
-  fill("#1F1935");
-  triangle(-33, -28, -24, -43, -10, -35);
-  triangle(33, -28, 24, -43, 10, -35);
-  fill("#7BB95F");
-  ellipse(0, 4, 35, 37);
-  fill("#25203F");
-  beginShape();
-  vertex(-18, -12);
-  vertex(-8, -16);
-  vertex(0, -11);
-  vertex(8, -16);
-  vertex(18, -12);
-  vertex(13, 0);
-  vertex(5, -3);
-  vertex(0, 1);
-  vertex(-5, -3);
-  vertex(-13, 0);
-  endShape(CLOSE);
-  fill("#FFD36A");
-  quad(-15, -10, -5, -11, -9, -7, -14, -6);
-  quad(15, -10, 5, -11, 9, -7, 14, -6);
-  noStroke();
-  fill("#FFF3CA");
-  circle(-10, -8, 2);
-  circle(10, -8, 2);
-  stroke("#211A3A");
-  strokeWeight(2);
   noFill();
-  arc(1, 10, 17, 8, 0.15, PI - 0.45);
-
-  fill("#2D2247");
+  stroke("#b68cdb");
+  strokeWeight(2);
+  bezier(-36, -85, -32, -74, -26, -73, -21, -73);
+  bezier(36, -85, 32, -74, 26, -73, 21, -73);
+  stroke(ink);
+  strokeWeight(2.5);
+  fill("#96d6a5");
   beginShape();
-  vertex(-27, -61);
-  vertex(-39, -82);
-  vertex(-36, -100);
-  vertex(-23, -81);
-  vertex(-12, -71);
-  vertex(0, -92);
-  vertex(12, -71);
-  vertex(23, -81);
-  vertex(36, -100);
-  vertex(39, -82);
-  vertex(27, -61);
-  vertex(17, -67);
-  vertex(-17, -67);
+  vertex(-22, -62);
+  quadraticVertex(-13, -74, 0, -66);
+  quadraticVertex(13, -74, 22, -62);
+  vertex(20, -48);
+  quadraticVertex(15, -34, 0, -33);
+  quadraticVertex(-15, -34, -20, -48);
   endShape(CLOSE);
-  fill("#A75CDB");
-  triangle(-34, -91, -28, -79, -22, -74);
-  triangle(34, -91, 28, -79, 22, -74);
-  triangle(0, -84, 5, -72, -4, -72);
-
-  stroke("#211A3A");
-  strokeWeight(1.5);
-  fill("#FFF4D1");
-  ellipse(-10, -7, 11, 8);
-  ellipse(10, -7, 11, 8);
   noStroke();
-  fill("#4A3A78");
-  circle(-9, -7, 4.5);
-  circle(11, -7, 4.5);
-  fill("#FFFFFF");
-  circle(-10, -8, 1.5);
-  circle(10, -8, 1.5);
-  stroke("#211A3A");
-  strokeWeight(2);
-  line(-16, -14, -5, -13);
-  line(5, -13, 16, -14);
-  noStroke();
-  fill("#F2A5D1");
-  circle(-17, 5, 4);
-  circle(17, 5, 4);
-  fill("#7BB95F");
-  ellipse(0, 3, 5, 4);
-  stroke("#211A3A");
-  strokeWeight(2);
-  fill("#FFF4D1");
-  arc(0, 9, 15, 11, 0.1, PI - 0.1, CHORD);
-  noStroke();
-  fill("#E88FC6");
-  arc(0, 12, 7, 4, 0.1, PI - 0.1, CHORD);
-
-  stroke("#B7A1FF");
-  strokeWeight(1.5);
-  noFill();
-  bezier(-23, -29, -17, -16, -18, 0, -12, 12);
-  bezier(23, -29, 17, -16, 18, 0, 12, 12);
-  line(-30, -24, -19, -31);
-  line(30, -24, 19, -31);
-  stroke("#EB70D8");
-  strokeWeight(1.25);
-  line(-12, 17, -18, 7);
-  line(12, 17, 18, 7);
-  line(-28, 37, -11, 40);
-  line(28, 37, 11, 40);
-  noStroke();
-  fill("#FFD36A");
-  circle(-17, 5, 2.5);
-  circle(17, 5, 2.5);
+  fill("#2c2444");
+  quad(-19, -61, -4, -59, -7, -49, -16, -50);
+  quad(19, -62, 4, -59, 7, -49, 16, -51);
+  fill("#fff4ba");
+  quad(-16, -57, -6, -55, -8, -52, -15, -53);
+  quad(16, -58, 6, -55, 8, -52, 15, -54);
+  fill("#67465c");
+  beginShape();
+  vertex(-9, -42);
+  quadraticVertex(3, -39, 13, -45);
+  quadraticVertex(9, -32, -2, -35);
+  quadraticVertex(-7, -37, -9, -42);
+  endShape(CLOSE);
+  fill("#fdf5db");
+  beginShape();
+  vertex(-7, -41);
+  quadraticVertex(3, -38, 11, -43);
+  quadraticVertex(9, -37, 2, -37);
+  endShape(CLOSE);
   pop();
+}
+
+function drawStudioPanel(x, y, w, h, fillColor = "#172645", border = "#405985", radius = 16) {
+  push();
+  rectMode(CENTER);
+  stroke(border);
+  strokeWeight(1);
+  fill(fillColor);
+  rect(x, y, w, h, radius);
+  pop();
+}
+
+function drawStudioHeader(title, subtitle, backAction, backLabel = "Menu") {
+  drawCinematicMenuBackground();
+  push();
+  rectMode(CORNER);
+  noStroke();
+  fill(10, 19, 38, 195);
+  rect(0, 0, width, height);
+  stroke("#354b74");
+  line(28, 84, width - 28, 84);
+  noStroke();
+  textFont("system-ui");
+  textAlign(LEFT, CENTER);
+  textStyle(BOLD);
+  textSize(28);
+  fill("#f5f8ff");
+  text(title, 143, 33);
+  textStyle(NORMAL);
+  textSize(13);
+  fill("#c2d2f0");
+  text(subtitle, 144, 63);
+  pop();
+  if (backAction) {
+    drawCharacterChoice(76, 42, 96, 36, "‹  " + backLabel, false, () => useButton(backAction));
+  }
 }
 
 function drawSelection() {
-  background(28, 36, 52);
-
+  drawStudioHeader("Choose a Game", "Pick a challenge and train your superhero skills.", "menu");
   push();
-  translate(width / 2, 70);
-  fill(245);
-  textSize(36);
-  text("Choose a Game", 0, 0);
+  textFont("system-ui");
+  textAlign(LEFT, CENTER);
+  textStyle(BOLD);
+  textSize(15);
+  fill("#f5f8ff");
+  text("Difficulty", 35, 121);
+  textStyle(NORMAL);
+  textSize(13);
+  fill("#c2d2f0");
+  text("Changes each game's missions", 35, 145);
+  ["Easy", "Normal", "Hard"].forEach((difficulty, index) => {
+    const selected = settings.difficulty === difficulty;
+    drawCharacterChoice(484 + index * 113, 131, 104, 38, difficulty,
+      selected, () => setDifficulty(difficulty), { pressed: selected });
+  });
   pop();
 
-  drawUIButton(width / 2, 125, 220, 38, "Difficulty: " + settings.difficulty, "cycleDifficulty");
-  drawGameCard(155, 250, "Color in the Lines", "Color the superhero carefully", color(46, 140, 88), "colorGame");
-  drawGameCard(400, 250, "Crush the Villain", "Pinch the villain to save the hero", color(176, 92, 52), "villainGame");
-  drawGameCard(645, 250, "Superhero Typing", "Tap keys to save the city", color(190, 54, 58), "typing");
-
-  drawUIButton(100, height - 50, 140, 44, "Back", "menu");
+  const easy = settings.difficulty === "Easy";
+  const hard = settings.difficulty === "Hard";
+  drawGameCard(116, 311, "Color in the Lines", easy ? "Color a hero badge" : "Finish a hero comic", "#7cebc4", "colorGame");
+  drawGameCard(305, 311, "Crush the Villain", hard ? "Catch roaming drones" : "Clear the rooftop patrol", "#ffc78c", "villainGame");
+  drawGameCard(495, 311, "Trace the Signal", easy ? "Trace lines and a circle" : "Trace turns and curves", "#96dcff", "traceGame");
+  drawGameCard(684, 311, "Superhero Typing", easy ? "Try letters and words" : hard ? "Type without key hints" : "Copy rescue sentences", "#c9b9ff", "typing");
 }
-
-function enterExercise(fileName) {
-  currentScreen = fileName === "ColorGame.js" ? "colorExercise" : "villainExercise";
+function enterExercise(action) {
+  const { file, title, layout, instructions } = EXERCISES[action];
+  activeExercise = action;
+  exercisePanel.dataset.exercise = layout;
+  document.getElementById("exercise-name").textContent = title;
+  document.getElementById("exercise-touch-hint").textContent = instructions;
+  exerciseFrame.title = title;
+  exerciseFrame.style.height = "";
   exerciseRewardReceived = false;
-  exerciseFrame.attribute(
-    "src",
-    "./exercise.html?sketch=" + encodeURIComponent(fileName) +
-      "&difficulty=" + encodeURIComponent(settings.difficulty)
-  );
-  mainCanvas.hide();
-  exerciseFrame.show();
-  exerciseBackButton.show();
+  const params = new URLSearchParams({ sketch: file, difficulty: settings.difficulty });
+  exerciseFrame.src = "./exercise.html?" + params;
+  startAttemptClock();
+  setScreen("exercise");
 }
 
 function exitExercise() {
-  exerciseFrame.hide();
-  exerciseFrame.attribute("src", "about:blank");
-  exerciseBackButton.hide();
-  mainCanvas.show();
-  currentScreen = "selection";
+  if (exercisePanel.hidden) return;
+  activeExercise = null;
+  exerciseFrame.src = "about:blank";
+  setScreen("selection");
 }
-
-function drawGameCard(x, y, title, blurb, cardColor, action) {
-  let w = 230;
-  let h = 125;
-  let hovering =
-    mouseX > x - w / 2 &&
-    mouseX < x + w / 2 &&
-    mouseY > y - h / 2 &&
-    mouseY < y + h / 2;
-
+function drawGameCard(x, y, title, blurb, accent, action) {
+  const w = 180;
+  const h = 262;
+  const hovering = registerCanvasButton(x, y, w, h, title, () => useButton(action));
   push();
-  translate(x, y);
-  if (hovering) {
-    scale(1.05);
-  }
+  translate(x, y - (hovering ? 3 : 0));
+  drawStudioPanel(0, 5, w, h, "#090f21", "#090f21");
+  drawStudioPanel(0, 0, w, h, hovering ? "#22385d" : "#172645", hovering ? accent : "#405985");
+  const tint = color(accent);
+  tint.setAlpha(37);
   noStroke();
-  fill(cardColor);
-  rect(0, 0, w, h, 16);
-
+  fill(tint);
+  rect(0, -50, w - 16, 143, 11);
+  drawComicBurst(0, -49, 58, color(accent));
   if (action === "villainGame") {
-    drawVillain(0, -33, 0.43);
+    drawVillain(0, -44, 0.64);
+  } else if (action === "traceGame") {
+    drawTraceCover(accent);
+  } else if (action === "colorGame") {
+    drawColoringCover();
   } else {
-    drawSuperhero(0, -33, 0.43);
+    drawSuperhero(-11, -44, 0.58);
+    drawTypingCoverProp(54, -28);
   }
-
-  fill(255);
-  textSize(18);
-  text(title, 0, 9);
-  textSize(13);
-  fill(230);
-  text(blurb, 0, 39);
+  textFont("system-ui");
+  textStyle(BOLD);
+  noStroke();
+  textSize(16);
+  fill("#f5f8ff");
+  text(title, 0, 39);
+  textStyle(NORMAL);
+  textSize(12);
+  fill("#c2d2f0");
+  text(blurb, 0, 64);
+  fill(accent);
+  textStyle(BOLD);
+  textSize(14);
+  text("Play  →", 0, 101);
   pop();
 
-  if (hovering && mouseIsPressed && !clickUsed) {
-    clickUsed = true;
-    useButton(action);
+}
+
+function drawTraceCover(accent) {
+  const progress = reduceCoverMotion.matches ? 1 : Math.min((millis() % 2700) / 2000, 1);
+  const traceX = (t) => bezierPoint(-53, -30, 17, 53, t);
+  const traceY = (t) => bezierPoint(-30, -119, 27, -75, t);
+  noFill();
+  stroke("#253a61");
+  strokeWeight(19);
+  bezier(-53, -30, -30, -119, 17, 27, 53, -75);
+  stroke("#7ba4bc");
+  strokeWeight(2);
+  bezier(-53, -30, -30, -119, 17, 27, 53, -75);
+  stroke(accent);
+  strokeWeight(6);
+  beginShape();
+  for (let i = 0; i < 28; i++) {
+    const t = progress * i / 27;
+    vertex(traceX(t), traceY(t));
   }
+  endShape();
+  noStroke();
+  fill("#ffda82");
+  starShape(53, -75, 13, 5, 5);
+  if (progress < 1) {
+    fill("#f1fbff");
+    circle(traceX(progress), traceY(progress), 10);
+  }
+}
+
+function drawColoringCover() {
+  const progress = reduceCoverMotion.matches ? 1 : Math.min((millis() % 3400) / 2300, 1);
+  push();
+  translate(-7, -49);
+  rotate(-0.10);
+  stroke("#354461");
+  strokeWeight(2);
+  fill("#fef5df");
+  rect(0, 0, 86, 111, 9);
+  fill("#d8c5ec");
+  rect(0, -51, 33, 13, 5);
+  noStroke();
+  fill("#e9dcf2");
+  starShape(0, -6, 29, 13, 5);
+  drawingContext.save();
+  drawingContext.beginPath();
+  drawingContext.rect(-32, -39, 64 * progress, 66);
+  drawingContext.clip();
+  fill("#f2a15d");
+  starShape(0, -6, 29, 13, 5);
+  drawingContext.restore();
+  noFill();
+  stroke("#51426a");
+  strokeWeight(2);
+  starShape(0, -6, 29, 13, 5);
+  noStroke();
+  for (const [index, swatch] of ["#ef779b", "#76dba9", "#7b95ea"].entries()) {
+    fill(swatch);
+    circle(-19 + index * 19, 34, 10);
+  }
+  pop();
+
+  push();
+  translate(-34 + 65 * progress, -54);
+  rotate(0.63);
+  stroke("#3f3151");
+  strokeWeight(2);
+  fill("#7b95ea");
+  rect(0, -27, 9, 50, 4);
+  fill("#c9d8e9");
+  rect(0, -5, 11, 13, 2);
+  fill("#f2a15d");
+  triangle(-5, 0, 5, 0, 0, 13);
+  pop();
+}
+
+function drawTypingCoverProp(x, y) {
+  push();
+  translate(x, y);
+  strokeWeight(2);
+  rotate(-0.2);
+  stroke("#282446");
+  fill("#6456a9");
+  rect(0, 0, 67, 40, 8);
+  noStroke();
+  for (let row = 0; row < 2; row++) {
+    for (let col = 0; col < 5; col++) {
+      fill(row === 0 && col === 2 ? "#ffe39a" : "#dcd0fb");
+      rect(-23 + col * 11.5, -10 + row * 10, 8, 6, 2);
+    }
+  }
+  fill("#dcd0fb");
+  rect(0, 10, 32, 5, 2);
+  pop();
 }
 
 function drawTypingGame() {
-  background(38, 32, 52);
-
-  fill(255, 220, 92);
-  textSize(15);
-  text(typingChallengeNames[settings.difficulty].toUpperCase(), width / 2, 35);
-
-  fill(255);
-  textSize(28);
-  text("Tap the keys to save the day!", width / 2, 68);
-
-  fill(194, 205, 225);
-  textSize(16);
-  text("Mission " + (typingPhraseIndex + 1) + " of " + typingPhrases.length, width / 2, 105);
-  textSize(13);
-  fill(194, 205, 225);
-  const passAccuracy = PASS_ACCURACY_BY_DIFFICULTY[settings.difficulty];
-  text(
-    "Accuracy: " + getTypingAccuracyDisplay() + "% (" + passAccuracy + "% to pass)",
-    width / 2,
-    128
-  );
-
-  fill(25, 35, 57);
-  noStroke();
-  rect(width / 2, 174, 700, 58, 12);
-  fill(255);
-  textSize(21);
-  text(typingPhrases[typingPhraseIndex], width / 2, 174);
-
-  fill(194, 205, 225);
-  textSize(14);
-  text("Your taps:", 70, 222);
-  drawTypedAnswer();
-
-  if (typingMessage && millis() < typingMessageUntil) {
-    fill(100, 230, 145);
-    textSize(18);
-    text(typingMessage, width / 2, 255);
-  } else {
-    fill(194, 205, 225);
-    textSize(14);
-    text("Tap a letter, SPACE, punctuation, or DEL to fix a tap.", width / 2, 255);
+  const targetLabel = document.getElementById("typing-touch-target");
+  const answerLabel = document.getElementById("typing-touch-answer");
+  const prompt = typingPhrases[typingPhraseIndex];
+  const response = typingAnswer || "What you type will appear here.";
+  if (targetLabel.textContent !== prompt) targetLabel.textContent = prompt;
+  if (answerLabel.textContent !== response) answerLabel.textContent = response;
+  drawStudioHeader("Superhero Typing", typingChallengeNames[settings.difficulty],
+    typingTutorialOpen ? null : "selection", "Games");
+  push();
+  textFont("system-ui");
+  if (!typingTutorialOpen) {
+    drawCharacterChoice(710, 42, 132, 36, "How to Play", false, () => { typingTutorialOpen = true; });
   }
 
+  drawTypingMissionTrail();
+  drawStudioPanel(101, 213, 146, 123, "#604c99", "#bfa9ef", 14);
+  drawComicBurst(101, 211, 52, color("#ffd97d"));
+  drawSuperhero(101, 215, 0.66);
+
+  drawStudioPanel(478, 184, 587, 57, "#fff3d5", "#ffdc87", 13);
+  noStroke();
+  textStyle(BOLD);
+  textSize(21);
+  fill("#35274f");
+  text(typingPhrases[typingPhraseIndex], 478, 184);
+  drawStudioPanel(478, 245, 587, 43, "#171f3f", "#7964af", 11);
+  drawTypedAnswer();
+  const showFeedback = typingMessage && millis() < typingMessageUntil;
+  const needsRetry = showFeedback && typingMessage !== "Correct!";
+  fill(needsRetry ? "#ffd192" : showFeedback ? "#a3f8cb" : "#e4d8ff");
+  textStyle(showFeedback ? BOLD : NORMAL);
+  textSize(14);
+  const guidance = settings.difficulty === "Hard"
+    ? "Copy the message and its punctuation. Use DEL to fix mistakes."
+    : "Tap the highlighted key. Use DEL to fix mistakes.";
+  text(showFeedback ? typingMessage : guidance, 478, 285);
+
+  drawStudioPanel(400, 388, 766, 155, "#302553", "#7d66b6");
   if (typingTutorialOpen) {
     drawTypingTutorialOverlay();
   } else {
     drawTypingKeyboard();
-    drawUIButton(100, height - 50, 140, 44, "Back", "selection");
-    drawUIButton(720, 32, 140, 34, "How to Play", "typingTutorial");
   }
+  pop();
+}
+function drawTypingMissionTrail() {
+  drawStudioPanel(400, 120, 744, 49, "#332756", "#7964af");
+  noStroke();
+  textStyle(BOLD);
+  textSize(14);
+  fill("#ffedbb");
+  text("Mission " + (typingPhraseIndex + 1) + " of " + typingPhrases.length, 106, 120);
+  stroke("#9581c7");
+  strokeWeight(2);
+  const start = 198;
+  const step = 42;
+  line(start, 120, start + (typingPhrases.length - 1) * step, 120);
+  noStroke();
+  for (let i = 0; i < typingPhrases.length; i++) {
+    const x = start + i * step;
+    const current = i === typingPhraseIndex;
+    const complete = i < typingPhraseIndex;
+    fill(current ? "#ffdd79" : complete ? "#a6efcc" : "#55477d");
+    circle(x, 120, current ? 31 : 25);
+    fill(current || complete ? "#342944" : "#ab9bc7");
+    starShape(x, 120, current ? 10 : 8, 4, 5);
+  }
+  const passAccuracy = PASS_ACCURACY_BY_DIFFICULTY[settings.difficulty];
+  fill("#ede4ff");
+  textStyle(NORMAL);
+  text("Accuracy " + getTypingAccuracyDisplay() + "%   \u00b7   Goal " + passAccuracy + "%", 658, 120);
 }
 
 function drawTypingTutorialOverlay() {
@@ -984,34 +1287,31 @@ function drawTypingTutorialOverlay() {
   fill(12, 20, 38, 190);
   rect(0, 0, width, height);
   rectMode(CENTER);
-  fill(255);
-  stroke(50, 70, 110);
-  strokeWeight(2);
-  rect(width / 2, height / 2, 570, 310, 16);
+  drawStudioPanel(400, 250, 570, 310, "#172645", "#647dad");
   noStroke();
-  fill(35, 54, 91);
+  fill("#f5f8ff");
   textAlign(CENTER, CENTER);
   textStyle(BOLD);
   textSize(26);
   text("How to Play: Superhero Typing", width / 2, 140);
-  fill(45);
+  fill("#d5e4ff");
   textStyle(NORMAL);
   textSize(15);
-  text("1. Match the phrase at the top using the on-screen keys.", width / 2, 190);
-  text("2. Correct taps turn green; use DEL to remove the last tap.", width / 2, 225);
-  text("3. Each mission needs " + PASS_ACCURACY_BY_DIFFICULTY[settings.difficulty] +
-    "% accuracy to count.", width / 2, 260);
-  text("4. Finish all five missions to complete the level.", width / 2, 295);
-  fill(191, 145, 19);
+  text("1. Use the on-screen keys or your own keyboard.", width / 2, 190);
+  text("2. Press DEL or Backspace to delete the last character.", width / 2, 225);
+  text("3. Aim for at least " + PASS_ACCURACY_BY_DIFFICULTY[settings.difficulty] +
+    "% accuracy to pass each mission.", width / 2, 260);
+  text("4. Finish all " + typingPhrases.length + " missions to complete the level.", width / 2, 295);
+  fill("#ffd873");
   textStyle(BOLD);
-  text("Passing earns " + LEVEL_COMPLETION_REWARD + " coins.", width / 2, 325);
-  drawUIButton(width / 2, 365, 180, 42, "Got it!", "closeTypingTutorial");
+  text("Complete all the missions to earn " + LEVEL_COMPLETION_REWARD + " coins.", width / 2, 325);
+  drawCharacterChoice(400, 365, 180, 42, "Got it!", true, () => useButton("closeTypingTutorial"));
   pop();
 }
 
 function drawTypedAnswer() {
   const target = typingPhrases[typingPhraseIndex];
-  const startX = 70;
+  const startX = 204;
   let cursorX = startX;
 
   textAlign(LEFT, CENTER);
@@ -1019,7 +1319,7 @@ function drawTypedAnswer() {
   textFont("monospace");
   if (typingAnswer.length === 0) {
     fill(115, 130, 155);
-    text("Tap the on-screen keys below", startX, 242);
+    text("What you type will appear here.", startX, 242);
   } else {
     for (let i = 0; i < typingAnswer.length; i++) {
       const characterIsCorrect =
@@ -1029,51 +1329,79 @@ function drawTypedAnswer() {
       cursorX += textWidth(typingAnswer[i]);
     }
   }
-  textFont("sans-serif");
+  textFont("system-ui");
   textAlign(CENTER, CENTER);
 }
 
 function drawTypingKeyboard() {
+  const phrase = typingPhrases[typingPhraseIndex].toLowerCase();
+  const answer = typingAnswer.toLowerCase();
+  const nextValue = phrase.startsWith(answer) ? phrase[answer.length] : "delete";
+  const key = (x, y, w, label, value) =>
+    drawTypingKey(x, y, w, label, value, settings.difficulty !== "Hard" && value === nextValue);
   const firstRow = "QWERTYUIOP";
   for (let i = 0; i < firstRow.length; i++) {
-    drawTypingKey(110 + i * 58, 305, 52, firstRow[i], firstRow[i].toLowerCase());
+    key(139 + i * 58, 344, 52, firstRow[i], firstRow[i].toLowerCase());
   }
 
   const secondRow = "ASDFGHJKL";
   for (let i = 0; i < secondRow.length; i++) {
-    drawTypingKey(142 + i * 58, 348, 52, secondRow[i], secondRow[i].toLowerCase());
+    key(168 + i * 58, 388, 52, secondRow[i], secondRow[i].toLowerCase());
   }
 
   const thirdRow = "ZXCVBNM";
   for (let i = 0; i < thirdRow.length; i++) {
-    drawTypingKey(56 + i * 50, 391, 45, thirdRow[i], thirdRow[i].toLowerCase());
+    key(54 + i * 47, 432, 42, thirdRow[i], thirdRow[i].toLowerCase());
   }
-  drawTypingKey(482, 391, 145, "SPACE", " ");
-  drawTypingKey(569, 391, 78, "DEL", "delete");
-  drawTypingKey(668, 391, 40, ",", ",");
-  drawTypingKey(716, 391, 40, ".", ".");
-  drawTypingKey(764, 391, 40, "!", "!");
+  key(444, 432, 150, "SPACE", " ");
+  key(558, 432, 68, "DEL", "delete");
+  key(620, 432, 42, ",", ",");
+  key(674, 432, 42, ".", ".");
+  key(728, 432, 42, "!", "!");
 }
 
-function drawTypingKey(x, y, keyWidth, label, value) {
-  const keyHeight = 34;
-  const hovering =
-    mouseX >= x - keyWidth / 2 &&
-    mouseX <= x + keyWidth / 2 &&
-    mouseY >= y - keyHeight / 2 &&
-    mouseY <= y + keyHeight / 2;
+function drawTypingKey(x, y, keyWidth, label, value, isNext) {
+  const keyHeight = 35;
+  const hovering = registerCanvasButton(x, y, keyWidth, keyHeight, label, () => pressTypingKey(value),
+    { label: value === "delete" ? "Delete last character" : value === " " ? "Space" : label,
+      touchLabel: label, touchKey: true, touchNext: isNext,
+      touchRowStart: ["Q", "A", "Z", "SPACE"].includes(label) });
+  const wideKey = label.length > 1;
+  const keyColor = wideKey ? "#615098" : y === 344 ? "#524783" : y === 388 ? "#434c86" : "#3c5687";
 
   noStroke();
-  fill(hovering ? color(88, 140, 255) : color(58, 76, 112));
-  rect(x, y, keyWidth, keyHeight, 6);
-  fill(255);
-  textSize(label.length > 1 ? 13 : 18);
+  fill(isNext ? "#b77d43" : "#20183d");
+  rect(x, y + 4, keyWidth, keyHeight, 8);
+  drawStudioPanel(x, y, keyWidth, keyHeight,
+    isNext ? (hovering ? "#fff2c6" : "#ffdd79") : hovering ? "#7664ae" : keyColor,
+    isNext ? "#fff1b5" : hovering ? "#d8ccff" : "#9687bd", 8);
+  noStroke();
+  fill(isNext ? "#3d2d44" : "#fff9f5");
+  textStyle(BOLD);
+  textSize(wideKey ? 12 : 16);
   text(label, x, y);
 
-  if (hovering && mouseIsPressed && !clickUsed) {
-    clickUsed = true;
-    pressTypingKey(value);
+}
+
+function handleTypingKeydown(event) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+  if (event.key === "Escape") {
+    if (typingTutorialOpen) typingTutorialOpen = false;
+    else setScreen("selection");
+    return;
   }
+  if (typingTutorialOpen) {
+    if (event.key === "Enter" && !event.repeat) {
+      event.preventDefault();
+      typingTutorialOpen = false;
+    }
+    return;
+  }
+
+  const isDelete = event.key === "Backspace" || event.key === "Delete";
+  if (!isDelete && !/^[a-z .,!]$/i.test(event.key)) return;
+  event.preventDefault();
+  if (!event.repeat || isDelete) pressTypingKey(isDelete ? "delete" : event.key.toLowerCase());
 }
 
 function pressTypingKey(value) {
@@ -1100,21 +1428,23 @@ function pressTypingKey(value) {
 
   typingCorrectTaps++;
   if (typingAnswer.toLowerCase() === target.toLowerCase()) {
-    playTypingFeedback(true);
     const accuracy = getTypingAccuracy();
     const exactAccuracy = (typingCorrectTaps / typingTotalTaps) * 100;
     const passAccuracy = PASS_ACCURACY_BY_DIFFICULTY[settings.difficulty];
     if (exactAccuracy < passAccuracy) {
+      playTypingFeedback(false);
       typingMessage =
-        "Accuracy " + accuracy + "%. Need " + passAccuracy + "% - try this phrase again.";
+        "You scored " + accuracy + "%. Aim for " + passAccuracy + "% or higher. Try again!";
       typingMessageUntil = millis() + 1800;
       typingAnswer = "";
       typingCorrectTaps = 0;
       typingTotalTaps = 0;
       typingLastAccuracy = accuracy;
+      announce(typingMessage);
       return;
     }
 
+    playTypingFeedback(true, typingPhraseIndex + 1 === typingPhrases.length);
     typingPhraseIndex++;
     typingCorrectTaps = 0;
     typingTotalTaps = 0;
@@ -1124,11 +1454,13 @@ function pressTypingKey(value) {
         typingRewardReceived = true;
         awardCoins(LEVEL_COMPLETION_REWARD);
       }
-      currentScreen = "typingComplete";
+      setScreen("typingComplete");
+      announce("You completed all the missions and earned " + LEVEL_COMPLETION_REWARD + " coins!");
     } else {
       typingAnswer = "";
       typingMessage = "Correct!";
-      typingMessageUntil = millis() + 800;
+      typingMessageUntil = millis() + 950;
+      announce("Correct! Mission " + (typingPhraseIndex + 1) + ": " + typingPhrases[typingPhraseIndex]);
     }
   }
 }
@@ -1143,210 +1475,309 @@ function getTypingAccuracyDisplay() {
   return typingTotalTaps > 0 ? getTypingAccuracy() : typingLastAccuracy;
 }
 
-function playTypingFeedback(correct) {
-  if (!settings.sound) {
-    return;
+function playTypingFeedback(correct, finished = false) {
+  if (settings.hapticFeedback && typeof navigator.vibrate === "function") {
+    navigator.vibrate(correct ? [18, 42, 18] : 32);
   }
-
-  const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-  if (!AudioContextClass) {
-    return;
-  }
-
-  if (!typingAudioContext) {
-    typingAudioContext = new AudioContextClass();
-  }
-  if (typingAudioContext.state === "suspended") {
-    typingAudioContext.resume();
-  }
-
-  const frequencies = correct ? [880, 1320] : [220];
-  frequencies.forEach((frequency, index) => {
-    const startTime = typingAudioContext.currentTime + index * 0.12;
-    const oscillator = typingAudioContext.createOscillator();
-    const gain = typingAudioContext.createGain();
-    oscillator.type = "sine";
-    oscillator.frequency.setValueAtTime(frequency, startTime);
-    if (!correct) {
-      oscillator.frequency.exponentialRampToValueAtTime(140, startTime + 0.16);
-    }
-    gain.gain.setValueAtTime(0.0001, startTime);
-    gain.gain.exponentialRampToValueAtTime(
-      Math.max(0.0001, 0.12 * settings.volume / 100),
-      startTime + 0.015
-    );
-    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.22);
-    oscillator.connect(gain);
-    gain.connect(typingAudioContext.destination);
-    oscillator.start(startTime);
-    oscillator.stop(startTime + 0.23);
-  });
+  academyAudio.play(finished ? "complete" : correct ? "correct" : "retry");
 }
 
 function drawTypingComplete() {
-  background(38, 32, 52);
-  fill(255, 220, 92);
-  textSize(36);
-  text("TRAINING COMPLETE!", width / 2, 170);
-  fill(255);
-  textSize(20);
-  text("You saved the city, one word at a time.", width / 2, 230);
-  fill(255, 220, 92);
-  textSize(18);
-  text("+" + LEVEL_COMPLETION_REWARD + " coins earned!", width / 2, 270);
-  drawUIButton(width / 2, 320, 220, 48, "Train Again", "restartTyping");
-  drawUIButton(100, height - 50, 140, 44, "Back", "selection");
-}
-
-function drawCosmetics() {
-  background(44, 37, 66);
-  fill(255);
-  textSize(34);
-  text("Hero Gear Shop", width / 2, 48);
-  drawWallet(width / 2, 91);
-  fill(220, 210, 238);
-  textSize(13);
-  text("Spin for one guaranteed new piece of gear: capes, back bling, masks, and hats.",
-    width / 2, 119);
-  const categories = ["cape", "backbling", "mask", "hat"];
-  const categoryX = [105, 302, 498, 695];
-  categories.forEach((category, index) => {
-    drawCharacterChoice(
-      categoryX[index],
-      155,
-      170,
-      34,
-      cosmeticCategoryNames[category],
-      cosmeticCategory === category,
-      () => { cosmeticCategory = category; }
-    );
-  });
-
-  const categoryItems = cosmeticCatalog[cosmeticCategory];
-  categoryItems.forEach((cosmetic, index) => {
-    const x = 140 + index * 173;
-    const owned = rewardProgress.ownedCosmetics.includes(cosmetic.id);
-    const rollingItems = allCosmetics.filter((item) =>
-      item.id !== "classic" && !rewardProgress.ownedCosmetics.includes(item.id)
-    );
-    const rollingCosmetic = rollingItems.length > 0
-      ? rollingItems[Math.floor((millis() - cosmeticSpinStartedAt) / 110) % rollingItems.length]
-      : null;
-    const isRolling = cosmeticSpinInProgress && rollingCosmetic &&
-      rollingCosmetic.id === cosmetic.id;
-    push();
-    rectMode(CENTER);
-    stroke(isRolling ? "#F4C653" : owned ? "#75D6A0" : "#776A91");
-    strokeWeight(isRolling ? 4 : 2);
-    fill("#332A4D");
-    rect(x, 245, 150, 144, 12);
-    drawCosmeticIcon(cosmetic, x, 224);
-    fill(255);
-    textSize(12);
-    text(cosmetic.name, x, 279, 138, 30);
-    fill(owned ? "#75D6A0" : "#C7BCD8");
-    textSize(11);
-    text(owned ? (getEquippedCosmetic(cosmetic.category)?.id === cosmetic.id
-      ? "Equipped" : "Unlocked") : "Locked", x, 306);
-    pop();
-  });
-
-  if (cosmeticSpinInProgress) {
-    fill(255, 220, 92);
-    textSize(16);
-    text("Spinning for a surprise new gear item...", width / 2, 349);
-    if (millis() - cosmeticSpinStartedAt >= 1800) {
-      finishCosmeticSpin();
-    }
-  } else if (cosmeticSpinMessage) {
-    fill(255, 220, 92);
-    textSize(15);
-    text(cosmeticSpinMessage, width / 2, 349);
-  } else {
-    fill(220, 210, 238);
-    const equipped = getEquippedCosmetic(cosmeticCategory);
-    textSize(14);
-    text("Equipped: " + (equipped ? equipped.name : "None yet"), width / 2, 349);
-  }
-
-  drawUIButton(width / 2, 405, 260, 46, "Spin - " + COSMETIC_SPIN_COST + " coins", "spinCosmetic");
-  drawUIButton(100, height - 50, 140, 44, "Back", "menu");
-}
-
-function drawCosmeticIcon(cosmetic, x, y) {
+  drawStudioHeader("Superhero Typing", typingChallengeNames[settings.difficulty], "selection", "Games");
   push();
+  textFont("system-ui");
+  drawStudioPanel(400, 276, 532, 313);
+  noStroke();
+  fill("#ffd873");
+  circle(400, 174, 56);
+  fill("#604717");
+  starShape(400, 174, 16, 8, 5);
+  fill("#f5f8ff");
+  textStyle(BOLD);
+  textSize(30);
+  text("Training complete!", 400, 233);
+  fill("#c2d2f0");
+  textStyle(NORMAL);
+  textSize(15);
+  text("Good job! You finished every typing mission.", 400, 275);
+  fill("#ffd873");
+  textStyle(BOLD);
+  text("+" + LEVEL_COMPLETION_REWARD + " coins earned!", 400, 315);
+  drawCharacterChoice(400, 378, 204, 44, "Train Again", true, () => useButton("restartTyping"));
+  pop();
+}
+function drawCosmetics() {
+  drawStudioHeader("Hero Gear Shop", "Spin to unlock a surprise piece of gear.", "menu");
+  push();
+  textFont("system-ui");
+  drawStudioPanel(697, 42, 149, 36, "#172645", "#695b45", 18);
+  drawWallet(695, 42);
+
+  const categories = Object.keys(cosmeticCategoryNames);
+  categories.forEach((category, index) => {
+    drawCharacterChoice(118 + index * 188, 118, 176, 40, cosmeticCategoryNames[category],
+      cosmeticCategory === category, () => { cosmeticCategory = category; },
+      { pressed: cosmeticCategory === category });
+  });
+
+  const items = cosmeticCatalog[cosmeticCategory];
+  const equippedId = getEquippedCosmetic(cosmeticCategory)?.id;
+  const rollingItems = cosmeticSpinInProgress
+    ? allCosmetics.filter((item) => !rewardProgress.ownedCosmetics.includes(item.id))
+    : [];
+  const elapsed = millis() - cosmeticSpinStartedAt;
+  const highlighted = rollingItems.length
+    ? rollingItems[Math.floor(elapsed / 110) % rollingItems.length]
+    : null;
+  items.forEach((item, index) => {
+    const x = width / 2 + (index - (items.length - 1) / 2) * 148;
+    const owned = rewardProgress.ownedCosmetics.includes(item.id);
+    const equipped = item.id === equippedId;
+    const rolling = highlighted?.id === item.id;
+    drawStudioPanel(x, 244, 138, 174, "#172645",
+      rolling ? "#ffd873" : equipped ? "#79e5b5" : "#405985");
+    drawStudioPanel(x, 220, 122, 106, "#233758", "#354b74", 12);
+    noStroke();
+    fill(11, 20, 39, 120);
+    ellipse(x, 252, 77, 11);
+    drawCosmeticIcon(item, x, 214, 1.08);
+    noStroke();
+    fill("#f5f8ff");
+    textStyle(BOLD);
+    textSize(12);
+    text(item.name, x, 285);
+    drawStudioPanel(x, 309, 92, 20, owned ? "#203e40" : "#273654",
+      owned ? "#46796a" : "#465a7e", 10);
+    noStroke();
+    fill(owned ? "#a4f1c7" : "#c2d2f0");
+    textSize(11);
+    text(equipped ? "Equipped" : owned ? "Unlocked" : "Locked", x, 309);
+  });
+
+  drawStudioPanel(400, 407, 744, 112);
+  noStroke();
+  textAlign(LEFT, CENTER);
+  textStyle(BOLD);
+  fill("#f5f8ff");
+  textSize(16);
+  text(cosmeticSpinInProgress ? "Spinning…" : "Gear Spin", 53, 388);
+  textStyle(NORMAL);
+  textSize(13);
+  fill(cosmeticSpinMessage ? "#ffd873" : "#c2d2f0");
+  text(cosmeticSpinInProgress ? "Looking for an item you don’t own." :
+    cosmeticSpinMessage || "Every spin unlocks one new item.", 53, 418);
+  if (cosmeticSpinInProgress) {
+    const progressWidth = 300 * constrain(elapsed / SPIN_DURATION, 0, 1);
+    fill("#2f446c");
+    rect(203, 441, 300, 5, 3);
+    fill("#ffd873");
+    rect(53 + progressWidth / 2, 441, progressWidth, 5, 3);
+  }
+  drawCharacterChoice(631, 407, 231, 44,
+    cosmeticSpinInProgress ? "Spinning…" : "Spin  ·  " + COSMETIC_SPIN_COST + " coins",
+    true, startCosmeticSpin, { disabled: cosmeticSpinInProgress });
+  pop();
+}
+function drawCosmeticIcon(cosmetic, x, y, size = 1, worn = false) {
+  push();
+  translate(x, y);
+  scale(size);
   rectMode(CENTER);
+  strokeJoin(ROUND);
+  strokeCap(ROUND);
   if (cosmetic.category === "cape") {
-    drawAnimatedCape(x - 23, y - 25, 46, 60, cosmetic.color, cosmetic.accent, 0);
+    drawAnimatedCape(0, -29, 66, 69, cosmetic.color, cosmetic.accent);
   } else if (cosmetic.category === "backbling") {
-    if (cosmetic.style === "shield") {
-      stroke("#E7F2FF");
-      strokeWeight(2);
-      fill(cosmetic.color);
-      beginShape();
-      vertex(x - 26, y - 22);
-      vertex(x + 26, y - 22);
-      vertex(x + 22, y + 9);
-      vertex(x, y + 29);
-      vertex(x - 22, y + 9);
-      endShape(CLOSE);
-      noStroke();
-      fill(cosmetic.accent);
-      starShape(x, y + 1, 13, 6, 5);
-    } else {
-      noStroke();
-      fill(cosmetic.color);
-      rect(x, y, 42, 48, 10);
-      rect(x - 23, y + 4, 12, 30, 6);
-      rect(x + 23, y + 4, 12, 30, 6);
-      fill(cosmetic.accent);
-      circle(x, y - 3, 17);
-      circle(x, y - 3, 7);
-      if (cosmetic.style === "comet") {
-        fill("#FFF4C2");
-        triangle(x - 12, y + 20, x + 12, y + 20, x, y + 36);
-      }
-    }
+    drawGearPack(cosmetic);
   } else if (cosmetic.category === "mask") {
-    noStroke();
-    fill("#F1B28A");
-    ellipse(x, y + 2, 66, 60);
-    fill(cosmetic.color);
-    beginShape();
-    vertex(x - 34, y - 10);
-    vertex(x - 15, y - 17);
-    vertex(x, y - 7);
-    vertex(x + 15, y - 17);
-    vertex(x + 34, y - 10);
-    vertex(x + 28, y + 7);
-    vertex(x + 7, y + 2);
-    vertex(x, y + 13);
-    vertex(x - 7, y + 2);
-    vertex(x - 28, y + 7);
-    endShape(CLOSE);
-    fill(cosmetic.accent);
-    ellipse(x - 18, y - 2, 11, 6);
-    ellipse(x + 18, y - 2, 11, 6);
+    drawGearMask(cosmetic, worn);
   } else {
-    noStroke();
-    fill(cosmetic.color);
-    if (cosmetic.style === "crown") {
-      rect(x, y + 7, 58, 24, 5);
-      triangle(x - 29, y, x - 20, y - 26, x - 7, y);
-      triangle(x - 8, y, x, y - 31, x + 8, y);
-      triangle(x + 7, y, x + 20, y - 26, x + 29, y);
-    } else if (cosmetic.style === "cap") {
-      arc(x, y + 8, 63, 53, PI, TWO_PI, CHORD);
-      rect(x + 18, y + 8, 37, 8, 4);
-    } else {
-      arc(x, y + 6, 65, 58, PI, TWO_PI, CHORD);
-      triangle(x - 27, y - 4, x - 36, y - 27, x - 8, y - 13);
-      triangle(x + 27, y - 4, x + 36, y - 27, x + 8, y - 13);
-    }
-    fill(cosmetic.accent);
-    circle(x, y - 6, 11);
+    drawGearHat(cosmetic);
   }
   pop();
+}
+
+function gearGradient(colorValue, top = -26, bottom = 28) {
+  const shade = drawingContext.createLinearGradient(-19, top, 21, bottom);
+  shade.addColorStop(0, lerpColor(color(colorValue), color("#fff7e9"), 0.43).toString());
+  shade.addColorStop(0.45, colorValue);
+  shade.addColorStop(1, lerpColor(color(colorValue), color("#16213b"), 0.55).toString());
+  fill(colorValue);
+  drawingContext.fillStyle = shade;
+}
+
+function drawGearPack(item) {
+  stroke("#17223c");
+  strokeWeight(2);
+  if (item.style === "shield") {
+    gearGradient("#a9c7e6");
+    beginShape();
+    vertex(-29, -24);
+    quadraticVertex(0, -34, 29, -24);
+    vertex(27, 1);
+    quadraticVertex(24, 20, 0, 34);
+    quadraticVertex(-24, 20, -27, 1);
+    endShape(CLOSE);
+    gearGradient(item.color);
+    beginShape();
+    vertex(-22, -19);
+    quadraticVertex(0, -26, 22, -19);
+    vertex(20, 0);
+    quadraticVertex(18, 15, 0, 26);
+    quadraticVertex(-18, 15, -20, 0);
+    endShape(CLOSE);
+    noStroke();
+    fill(item.accent);
+    starShape(0, 0, 13, 6, 5);
+    fill("#e5f3ff");
+    for (const x of [-24, 24]) circle(x, -19, 3);
+    return;
+  }
+
+  if (item.style === "comet") {
+    for (const x of [-21, 21]) {
+      gearGradient("#9eb6d3");
+      rect(x, 7, 14, 36, 5);
+      fill("#32405d");
+      rect(x, 24, 13, 7, 2);
+    }
+    gearGradient(item.color);
+    ellipse(0, 0, 44, 61);
+    gearGradient("#4788c7");
+    ellipse(0, -8, 24, 23);
+    noStroke();
+    fill("#d8f7ff");
+    arc(0, -9, 14, 13, PI, TWO_PI, CHORD);
+    fill(item.accent);
+    rect(0, 15, 15, 5, 2);
+    return;
+  }
+
+  noFill();
+  stroke("#263653");
+  strokeWeight(4);
+  arc(0, -24, 25, 16, PI, TWO_PI);
+  stroke("#17223c");
+  strokeWeight(2);
+  gearGradient(item.color);
+  rect(-23, 9, 14, 31, 6);
+  rect(23, 9, 14, 31, 6);
+  gearGradient(item.color);
+  rect(0, 1, 48, 57, 13);
+  gearGradient("#278fae", -8, 27);
+  rect(0, 11, 37, 28, 8);
+  stroke("#c9f5fa");
+  strokeWeight(1.4);
+  line(-12, 2, 12, 2);
+  line(11, 2, 11, 7);
+  noStroke();
+  fill(item.accent);
+  starShape(0, 14, 9, 4.5, 5);
+  fill("#c9f5fa");
+  rect(0, -16, 17, 3, 2);
+}
+
+function drawGearMask(item, worn) {
+  const wing = item.id === "berry-mask" ? 24 : item.id === "mint-mask" ? 31 : 28;
+  const point = item.id === "sky-mask" ? -12 : item.id === "berry-mask" ? -8 : -15;
+  stroke("#14203a");
+  strokeWeight(2.2);
+  gearGradient(item.color, -13, 15);
+  beginShape();
+  vertex(-wing, point);
+  quadraticVertex(-20, -14, -9, -10);
+  quadraticVertex(0, -6, 9, -10);
+  quadraticVertex(20, -14, wing, point);
+  quadraticVertex(29, 4, 21, 8);
+  quadraticVertex(9, 10, 4, 5);
+  quadraticVertex(0, 2, -4, 5);
+  quadraticVertex(-9, 10, -21, 8);
+  quadraticVertex(-29, 4, -wing, point);
+  endShape(CLOSE);
+  for (const side of [-1, 1]) {
+    push();
+    scale(side, 1);
+    stroke("#253550");
+    strokeWeight(1.4);
+    fill(worn ? "#fff3e7" : "#233758");
+    ellipse(13, -1, 14, 8);
+    noStroke();
+    if (worn) {
+      fill("#24324d");
+      circle(12, -1, 4.5);
+      fill("#fff7f0");
+      circle(11, -2, 1.6);
+    }
+    fill(item.accent);
+    if (item.id === "berry-mask") {
+      circle(22, -6, 3.2);
+    } else {
+      quad(19, -7, 25, -9, 23, -6, 18, -5);
+    }
+    pop();
+  }
+}
+
+function drawGearHat(item) {
+  stroke("#19243e");
+  strokeWeight(2);
+  if (item.style === "crown") {
+    gearGradient(item.color);
+    beginShape();
+    vertex(-29, -15);
+    vertex(-16, -3);
+    vertex(0, -28);
+    vertex(16, -3);
+    vertex(29, -15);
+    vertex(25, 13);
+    quadraticVertex(0, 19, -25, 13);
+    endShape(CLOSE);
+    noFill();
+    stroke("#fff0a4");
+    arc(0, 5, 49, 15, 0.23, PI - 0.23);
+    noStroke();
+    fill("#d27542");
+    quad(0, -12, 7, -3, 0, 6, -7, -3);
+    fill(item.accent);
+    starShape(0, -3, 5, 2.5, 4);
+    return;
+  }
+
+  if (item.style === "cap") {
+    gearGradient(item.color);
+    arc(-3, 5, 61, 56, PI, TWO_PI, CHORD);
+    noFill();
+    stroke("#c1e8ff");
+    strokeWeight(1.3);
+    bezier(-10, -19, -16, -10, -15, -4, -15, 3);
+    stroke("#19243e");
+    strokeWeight(2);
+    gearGradient("#3e75b2", 1, 16);
+    ellipse(13, 6, 53, 12);
+    noStroke();
+    fill(item.accent);
+    ellipse(-2, -8, 17, 7);
+    circle(-6, -10, 7);
+    circle(0, -12, 9);
+    return;
+  }
+
+  gearGradient(item.color);
+  beginShape();
+  vertex(-34, 18);
+  quadraticVertex(-34, -20, 0, -28);
+  quadraticVertex(34, -20, 34, 18);
+  vertex(25, 15);
+  quadraticVertex(21, -9, 0, -10);
+  quadraticVertex(-21, -9, -25, 15);
+  endShape(CLOSE);
+  noFill();
+  stroke("#d4b6ff");
+  strokeWeight(1.4);
+  bezier(-28, 10, -28, -13, -13, -25, -4, -25);
+  noStroke();
+  fill(item.accent);
+  starShape(0, -19, 6, 3, 5);
 }
 
 function starShape(x, y, outerRadius, innerRadius, points) {
@@ -1360,63 +1791,76 @@ function starShape(x, y, outerRadius, innerRadius, points) {
 }
 
 function drawCharacter() {
-  background(72, 48, 96);
+  drawStudioHeader("Create Your Superhero", "Choose your hero and customize their outfit and gear.", "menu");
+
+  drawStudioPanel(181, 281, 306, 358);
+  drawStudioPanel(181, 274, 285, 317, "#20375e", "#405985", 12);
   push();
-  textAlign(CENTER, CENTER);
-  fill(245);
-  textSize(32);
-  text("Create Your Superhero", width / 2, 40);
-  fill(220, 210, 238);
-  textSize(14);
-  text("Choose a hero, then use the arrows to change their look.", width / 2, 76);
-
-  noStroke();
-  fill(52, 35, 74);
-  rect(215, 257, 290, 310, 18);
-  drawHeroPreview(215, 250);
-  fill(245);
-  textSize(16);
-  text(character.hero === "female" ? "Female Superhero" : "Male Superhero", 215, 391);
-
-  drawCharacterChoice(475, 122, 170, 38, "Female Hero", character.hero === "female",
-    () => { character.hero = "female"; });
-  drawCharacterChoice(665, 122, 170, 38, "Male Hero", character.hero === "male",
-    () => { character.hero = "male"; });
-
-  const rows = [
-    { key: "shirt", label: "Shirt" },
-    { key: "pants", label: "Pants" },
-    { key: "shoes", label: "Shoes" },
-    { key: "headwear", label: "Hair" },
-    { key: "backbling", label: "Back Bling" },
-    { key: "mask", label: "Mask" },
-    { key: "hat", label: "Hat" },
-    { key: "cape", label: "Cape" }
-  ];
-  rows.forEach((row, index) => {
-    const y = 164 + index * 35;
-    fill(220, 210, 238);
-    textSize(13);
-    text(row.label, 570, y - 12);
-    drawCharacterChoice(415, y + 5, 36, 27, "<", false,
-      () => cycleCharacterOption(row.key, -1));
-    drawCharacterChoice(725, y + 5, 36, 27, ">", false,
-      () => cycleCharacterOption(row.key, 1));
-    fill(255);
-    textSize(12);
-    const selectedOption = cosmeticCatalog[row.key]
-      ? getEquippedCosmetic(row.key) || { name: "None" }
-      : characterOptions[row.key][character[row.key]];
-    text(selectedOption.name, 570, y + 5, 190, 24);
-  });
-  fill(220, 210, 238);
-  textSize(12);
-  text("Unlock gear in the Hero Gear Shop.", 560, 444);
+  noFill();
+  stroke("#416091");
+  strokeWeight(1);
+  circle(181, 259, 218);
+  circle(181, 259, 178);
+  line(73, 390, 289, 390);
+  pop();
+  drawHeroPreview(181, 271);
+  push();
+  textFont("system-ui");
+  textStyle(BOLD);
+  textSize(13);
+  fill("#d5e3ff");
+  text(character.hero === "female" ? "Female Hero" : "Male Hero", 181, 444);
   pop();
 
-  drawUIButton(100, height - 50, 140, 44, "Back", "menu");
-}
+  drawCharacterChoice(442, 123, 200, 42, "Female Hero", character.hero === "female",
+    () => { character.hero = "female"; savePreferences(); }, { pressed: character.hero === "female" });
+  drawCharacterChoice(663, 123, 200, 42, "Male Hero", character.hero === "male",
+    () => { character.hero = "male"; savePreferences(); }, { pressed: character.hero === "male" });
 
+  const rows = [
+    { key: "shirt", label: "Suit" },
+    { key: "pants", label: "Pants" },
+    { key: "shoes", label: "Boots" },
+    { key: "headwear", label: "Hair" },
+    { key: "cape", label: "Cape" },
+    { key: "backbling", label: "Back Bling" },
+    { key: "mask", label: "Mask" },
+    { key: "hat", label: "Hat" }
+  ];
+  push();
+  textFont("system-ui");
+  rows.forEach(({ key, label }, index) => {
+    const x = 442 + index % 2 * 221;
+    const y = 187 + Math.floor(index / 2) * 68;
+    const option = cosmeticCatalog[key]
+      ? getEquippedCosmetic(key)
+      : characterOptions[key][character[key]];
+    drawStudioPanel(x, y, 200, 57, "#172645", "#405985", 10);
+    noStroke();
+    fill("#c2d2f0");
+    textStyle(BOLD);
+    textSize(11);
+    text(label, x, y - 13);
+    textStyle(NORMAL);
+    textSize(13);
+    fill("#f5f8ff");
+    text(option?.name || "None", x, y + 9);
+    if (characterOptions[key] && option.color) {
+      fill(option.color);
+      stroke("#97acd1");
+      strokeWeight(1);
+      circle(x + 76, y - 16, 10);
+      noStroke();
+    }
+    const optionName = option?.name || "None";
+    drawCharacterChoice(x - 76, y + 7, 29, 28, "‹", false, () => cycleCharacterOption(key, -1),
+      { label: "Previous " + label + ". Current: " + optionName });
+    drawCharacterChoice(x + 76, y + 7, 29, 28, "›", false, () => cycleCharacterOption(key, 1),
+      { label: "Next " + label + ". Current: " + optionName });
+  });
+  pop();
+  drawCharacterChoice(552, 444, 421, 32, "Visit the Gear Shop  →", false, () => useButton("cosmetics"));
+}
 function cycleCharacterOption(part, direction) {
   if (cosmeticCatalog[part]) {
     const ownedItems = getOwnedCosmetics(part);
@@ -1432,38 +1876,35 @@ function cycleCharacterOption(part, direction) {
       rewardProgress.equippedCape = selectedItem.id;
     }
     saveRewardProgress();
+    academyAudio.play("tap");
     return;
   }
   const count = characterOptions[part].length;
   character[part] = (character[part] + direction + count) % count;
+  savePreferences();
 }
 
-function drawCharacterChoice(x, y, w, h, label, selected, onSelect) {
-  const hovering = mouseX >= x - w / 2 && mouseX <= x + w / 2 &&
-    mouseY >= y - h / 2 && mouseY <= y + h / 2;
+function drawCharacterChoice(x, y, w, h, label, selected, onSelect, options = {}) {
+  const hovering = registerCanvasButton(x, y, w, h, label, onSelect, options);
+  drawStudioPanel(x, y + 3, w, h, "#0d1930", "#0d1930", 9);
+  drawStudioPanel(x, y, w, h,
+    selected ? (hovering ? "#ffedaf" : "#ffda82") : (hovering ? "#304e7b" : "#22375c"),
+    selected ? "#ffedb3" : hovering ? "#a8c5ff" : "#5979aa", 9);
   push();
-  rectMode(CENTER);
-  stroke(selected ? "#F4C653" : "#AA96C6");
-  strokeWeight(selected ? 3 : 1);
-  fill(hovering ? "#6C58A0" : selected ? "#534486" : "#3C2D56");
-  rect(x, y, w, h, 8);
   noStroke();
-  fill(255);
+  fill(selected ? "#29243c" : "#f5f8ff");
+  textFont("system-ui");
   textAlign(CENTER, CENTER);
-  textSize(16);
+  textStyle(BOLD);
+  textSize(options.size || (label.length === 1 ? 20 : 14));
   text(label, x, y);
   pop();
-  if (hovering && mouseIsPressed && !clickUsed) {
-    clickUsed = true;
-    onSelect();
-  }
 }
-
 function drawHeroPreview(x, y) {
   const female = character.hero === "female";
   const hairStyle = character.headwear;
-  const longHair = hairStyle === 2;
-  const hairColor = female ? "#49314C" : "#342940";
+  const hairColor = female ? "#412c4f" : "#382941";
+  const hairHighlight = female ? "#8e5d8b" : "#7a5069";
   const shirt = characterOptions.shirt[character.shirt].color;
   const pants = characterOptions.pants[character.pants].color;
   const shoes = characterOptions.shoes[character.shoes].color;
@@ -1471,457 +1912,284 @@ function drawHeroPreview(x, y) {
   const backbling = getEquippedCosmetic("backbling");
   const mask = getEquippedCosmetic("mask");
   const hat = getEquippedCosmetic("hat");
-  const skin = "#E8AE88";
+  const skin = "#f6b48a";
+  const ink = "#182441";
+  const shoulder = female ? 27 : 34;
+  const waist = female ? 18 : 25;
+  const hips = female ? 25 : 27;
+  const fist = shoulder + 16;
   push();
   translate(x, y);
+  scale(1.16);
   rectMode(CENTER);
-  noStroke();
-  fill(18, 19, 38, 100);
-  ellipse(0, 116, 154, 19);
-
-  drawAnimatedCape(0, -38, 142, 145, cape.color, cape.accent, 0.6);
-  if (backbling) {
-    drawBackblingPreview(backbling);
-  }
-
-  stroke("#24314C");
-  strokeWeight(2);
   strokeJoin(ROUND);
+  strokeCap(ROUND);
+  noStroke();
+  fill(12, 19, 37, 155);
+  ellipse(0, 117, 135, 15);
+
+  push();
+  translate(18, -34);
+  rotate(-0.19);
+  scale(1.72, 2.02);
+  drawCosmeticIcon(cape, 0, 29);
+  pop();
+  if (backbling) {
+    drawCosmeticIcon(backbling, -44, -17, 0.8);
+  }
+
+  stroke(ink);
+  strokeWeight(2.5);
   fill(pants);
-  if (female) {
-    quad(-27, 30, -3, 32, -8, 77, -31, 81);
-    quad(3, 32, 27, 30, 31, 81, 8, 77);
-  } else {
-    quad(-25, 30, -3, 32, -8, 77, -29, 81);
-    quad(3, 32, 25, 30, 29, 81, 8, 77);
-  }
+  quad(-hips, 27, -1, 32, -9, 87, -30, 85);
+  quad(1, 32, hips, 27, 30, 85, 9, 87);
   noStroke();
-  fill(255, 255, 255, 38);
-  quad(-20, 38, -14, 39, -19, 71, -25, 72);
-  quad(14, 39, 20, 38, 25, 72, 19, 71);
+  fill(255, 255, 255, 46);
+  quad(-hips + 5, 37, -hips + 11, 38, -21, 80, -26, 79);
+  quad(hips - 11, 38, hips - 5, 37, 26, 79, 21, 80);
 
-  stroke("#24314C");
-  strokeWeight(2);
-  fill(shoes);
-  beginShape();
-  vertex(-29, 73);
-  vertex(-9, 73);
-  vertex(-8, 99);
-  vertex(-3, 106);
-  vertex(-7, 111);
-  vertex(-39, 111);
-  vertex(-42, 105);
-  vertex(-31, 98);
-  endShape(CLOSE);
-  beginShape();
-  vertex(9, 73);
-  vertex(29, 73);
-  vertex(31, 98);
-  vertex(42, 105);
-  vertex(39, 111);
-  vertex(7, 111);
-  vertex(3, 106);
-  vertex(8, 99);
-  endShape(CLOSE);
-  noStroke();
-  fill(255, 255, 255, 125);
-  rect(-24, 103, 17, 4, 2);
-  rect(24, 103, 17, 4, 2);
-
-  stroke("#24314C");
-  strokeWeight(2);
-  fill(shirt);
-  if (female) {
+  for (const side of [-1, 1]) {
+    push();
+    scale(side, 1);
+    stroke(ink);
+    strokeWeight(2.5);
+    fill(shoes);
     beginShape();
-    vertex(-25, -35);
-    vertex(-11, -42);
-    vertex(0, -37);
-    vertex(11, -42);
-    vertex(25, -35);
-    vertex(32, 3);
-    vertex(25, 27);
-    vertex(18, 36);
-    vertex(-18, 36);
-    vertex(-25, 27);
-    vertex(-32, 3);
+    vertex(9, 79);
+    bezierVertex(16, 82, 23, 81, 30, 77);
+    vertex(32, 97);
+    bezierVertex(43, 98, 47, 106, 41, 110);
+    bezierVertex(34, 113, 23, 113, 9, 111);
+    vertex(7, 104);
     endShape(CLOSE);
-  } else {
-    quad(-26, -35, -11, -42, 0, -37, 11, -42, 26, -35, 33, 3,
-      24, 36, -24, 36, -33, 3);
-  }
-  noStroke();
-  fill(255, 255, 255, 45);
-  if (female) {
-    quad(-19, -32, -8, -37, -8, 20, -21, 21);
-    quad(8, -37, 19, -32, 21, 21, 8, 20);
-  } else {
-    quad(-20, -32, -8, -37, -7, 21, -22, 19);
-    quad(9, -37, 20, -32, 22, 19, 8, 21);
-  }
-  fill(20, 42, 78, 70);
-  arc(0, 20, 43, 26, 0, PI, CHORD);
-  stroke("#24314C");
-  strokeWeight(1.5);
-  noFill();
-  line(-16, -24, -16, 13);
-  line(16, -24, 16, 13);
-  noStroke();
-  fill("#1F365B");
-  rect(0, 31, 52, 9, 3);
-  fill("#F4C653");
-  rect(0, 31, 15, 15, 4);
-  fill("#FFF1A8");
-  starShape(0, 31, 5, 2.5, 5);
-  if (female) {
-    noFill();
-    stroke("#F58BB8");
+    stroke(255, 255, 255, 144);
     strokeWeight(2);
-    arc(0, -13, 24, 22, PI + 0.25, TWO_PI - 0.25);
-    arc(0, -13, 24, 22, 0.25, PI - 0.25);
-    noStroke();
-    fill("#FFE7A3");
-    starShape(0, -13, 7, 3.5, 5);
-  } else {
-    stroke("#172B50");
-    strokeWeight(2);
-    fill("#F4C653");
+    line(12, 85, 27, 84);
+    line(29, 104, 37, 104);
+    pop();
+  }
+
+  stroke(ink);
+  strokeWeight(2.5);
+  fill(shirt);
+  for (const side of [-1, 1]) {
+    push();
+    scale(side, 1);
     beginShape();
-    vertex(0, -27);
-    vertex(12, -18);
-    vertex(9, -5);
-    vertex(0, 1);
-    vertex(-9, -5);
-    vertex(-12, -18);
+    vertex(shoulder - 4, -35);
+    bezierVertex(shoulder + 11, -36, fist - 4, -10, fist + 5, 4);
+    bezierVertex(fist + 7, 12, fist + 4, 18, fist - 4, 20);
+    vertex(fist - 13, 11);
+    bezierVertex(fist - 16, 0, shoulder - 5, -10, shoulder - 11, -18);
     endShape(CLOSE);
+    fill("#223759");
+    rect(fist - 1, 14, 19, 21, 7);
     noStroke();
-    fill("#2861A5");
-    starShape(0, -14, 7, 3.5, 5);
+    fill("#ffd873");
+    rect(fist - 1, 6, 16, 4, 2);
+    pop();
   }
 
-  stroke("#24314C");
-  strokeWeight(2);
   fill(shirt);
-  quad(-27, -34, -42, -30, -53, -4, -45, 4, -30, -11);
-  quad(27, -34, 42, -30, 53, -4, 45, 4, 30, -11);
-  fill(shirt);
-  quad(-51, -7, -43, -3, -50, 20, -59, 17);
-  quad(43, -3, 51, -7, 59, 17, 50, 20);
-  fill(skin);
-  ellipse(-54, 18, 18, 17);
-  ellipse(54, 18, 18, 17);
-  noStroke();
-  fill("#FFF2DA");
-  arc(-54, 15, 10, 7, PI, TWO_PI, CHORD);
-  arc(54, 15, 10, 7, PI, TWO_PI, CHORD);
-  noStroke();
-  fill(female ? "#D8527B" : "#D94D62");
   beginShape();
-  vertex(-53, -7);
-  vertex(-43, -11);
-  vertex(-34, -4);
-  vertex(-39, 3);
-  vertex(-49, 1);
+  vertex(-shoulder, -31);
+  bezierVertex(-shoulder + 9, -46, shoulder - 9, -46, shoulder, -31);
+  bezierVertex(shoulder + 4, -18, waist + 5, -4, waist, 14);
+  bezierVertex(waist + 1, 24, hips - 2, 28, hips, 33);
+  bezierVertex(12, 37, -12, 37, -hips, 33);
+  bezierVertex(-hips + 2, 28, -waist - 1, 24, -waist, 14);
+  bezierVertex(-waist - 5, -4, -shoulder - 4, -18, -shoulder, -31);
   endShape(CLOSE);
-  beginShape();
-  vertex(53, -7);
-  vertex(43, -11);
-  vertex(34, -4);
-  vertex(39, 3);
-  vertex(49, 1);
-  endShape(CLOSE);
-  fill("#F4C653");
-  rect(-54, 11, 13, 4, 2);
-  rect(54, 11, 13, 4, 2);
-
-  stroke("#24314C");
-  strokeWeight(2);
-  fill(skin);
-  rect(0, -45, 19, 20, 6);
-
-  stroke("#70483F");
-  strokeWeight(1.5);
-  fill(skin);
-  ellipse(0, -77, female ? 57 : 61, 68);
   noStroke();
-  fill("#D99574");
-  ellipse(-25, -73, 9, 17);
-  ellipse(25, -73, 9, 17);
-
-  fill(hairColor);
-  if (longHair) {
-    arc(0, -88, 65, 55, PI, TWO_PI, CHORD);
-    rect(-27, -55, 12, 49, 6);
-    rect(27, -55, 12, 49, 6);
-    fill("#72516D");
-    rect(-28, -45, 3, 26, 2);
-    rect(28, -45, 3, 26, 2);
-  } else if (hairStyle === 1) {
-    arc(0, -96, 63, 47, PI, TWO_PI, CHORD);
-    circle(-22, -94, 19);
-    circle(-8, -102, 20);
-    circle(9, -102, 20);
-    circle(23, -94, 18);
+  fill(255, 255, 255, 60);
+  quad(-shoulder + 4, -27, -shoulder + 12, -30, -waist + 8, 12, -waist + 4, 17);
+  fill(15, 28, 60, 92);
+  quad(shoulder - 11, -30, shoulder - 4, -26, waist - 4, 17, waist - 11, 16);
+  for (const side of [-1, 1]) {
+    const claspX = side * (shoulder - 8);
+    fill(cape.accent);
+    rect(claspX, -29, 12, 13, 4);
+    fill("#ffda84");
+    circle(claspX, -29, 6);
+  }
+  fill("#203456");
+  rect(0, 27, 2 * hips - 2, 10, 4);
+  fill("#ffd873");
+  rect(0, 27, 14, 12, 4);
+  fill("#182a4e");
+  if (female) {
+    circle(0, -7, 32);
   } else {
-    arc(0, -92, 63, 48, PI, TWO_PI, CHORD);
-    fill("#72516D");
-    arc(-3, -100, 48, 24, PI, TWO_PI, CHORD);
+    beginShape();
+    vertex(-15, -20);
+    vertex(15, -20);
+    vertex(12, -2);
+    vertex(0, 10);
+    vertex(-12, -2);
+    endShape(CLOSE);
   }
-  if (female && !longHair) {
+  fill("#ffdf83");
+  starShape(0, -7, 12, 5.5, 5);
+
+  stroke(ink);
+  strokeWeight(2.5);
+  fill(skin);
+  rect(0, -44, 18, 22, 7);
+  if (hairStyle === 2 || (female && hairStyle === 0)) {
     fill(hairColor);
     beginShape();
-    vertex(-24, -86);
-    bezierVertex(-35, -73, -34, -50, -29, -35);
-    vertex(-17, -38);
-    bezierVertex(-21, -54, -18, -69, -16, -78);
+    vertex(-25, -101);
+    bezierVertex(-47, -87, -29, -56, -44, -33);
+    bezierVertex(-26, -29, -14, -45, -17, -68);
+    vertex(21, -69);
+    bezierVertex(17, -50, 24, -33, 38, -36);
+    bezierVertex(33, -57, 41, -85, 26, -101);
     endShape(CLOSE);
-    beginShape();
-    vertex(24, -86);
-    bezierVertex(35, -73, 34, -50, 29, -35);
-    vertex(17, -38);
-    bezierVertex(21, -54, 18, -69, 16, -78);
-    endShape(CLOSE);
-    noStroke();
-    fill("#72516D");
-    bezier(-28, -70, -24, -57, -26, -48, -25, -42);
-    bezier(28, -70, 24, -57, 26, -48, 25, -42);
+    noFill();
+    stroke(hairHighlight);
+    strokeWeight(2);
+    bezier(-32, -67, -28, -55, -34, -44, -37, -40);
+    bezier(30, -70, 32, -57, 29, -49, 33, -43);
   }
-  noStroke();
-  fill(255, 255, 255, 75);
-  arc(-8, -101, 28, 8, PI, TWO_PI, CHORD);
-  fill("#6B455F");
-  ellipse(-12, -77, 12, 7);
-  ellipse(12, -77, 12, 7);
-  fill("#FFF9F1");
-  ellipse(-12, -76, 8, 8);
-  ellipse(12, -76, 8, 8);
-  fill("#27334B");
-  circle(-11, -75, 4);
-  circle(13, -75, 4);
-  fill(255);
-  circle(-12, -76, 1.5);
-  circle(12, -76, 1.5);
-  stroke("#49314C");
+  stroke(ink);
   strokeWeight(2.5);
-  line(-18, -84, -7, -86);
-  line(7, -86, 18, -84);
+  fill("#df9578");
+  ellipse(-26, -76, 12, 16);
+  ellipse(26, -76, 12, 16);
+  fill(skin);
+  beginShape();
+  vertex(-27, -92);
+  bezierVertex(-9, -106, 9, -106, 27, -92);
+  vertex(26, -70);
+  bezierVertex(25, -56, female ? 13 : 18, -49, 0, -48);
+  bezierVertex(female ? -13 : -18, -49, -25, -56, -26, -70);
+  endShape(CLOSE);
+
+  fill(hairColor);
+  if (hairStyle === 1) {
+    ellipse(0, -99, 58, 27);
+    for (let i = 0; i < 5; i++) {
+      circle(-22 + i * 11, -101 - 8 * sin(i * PI / 4), 17);
+    }
+  } else {
+    beginShape();
+    vertex(-27, -79);
+    bezierVertex(-36, -96, -26, -112, -10, -114);
+    bezierVertex(3, -121, 16, -105, female ? 24 : 28, -114);
+    bezierVertex(29, -112, 29, -107, 24, -104);
+    bezierVertex(30, -102, 31, -94, 26, -84);
+    vertex(20, -90);
+    bezierVertex(15, -90, 7, -94, female ? 1 : -5, -101);
+    bezierVertex(-11, -94, -19, -84, -27, -79);
+    endShape(CLOSE);
+  }
   noFill();
-  stroke("#8F514B");
-  strokeWeight(1.5);
-  line(0, -73, -2, -64);
-  line(-2, -64, 2, -63);
-  arc(0, -57, 15, 8, 0.15, PI - 0.15);
+  stroke(hairHighlight);
+  strokeWeight(2.4);
+  bezier(-20, -101, -12, -109, -1, -110, 12, -103);
 
-  if (mask) {
-    noStroke();
-    fill(mask.color);
-    beginShape();
-    vertex(-28, -82);
-    vertex(-14, -87);
-    vertex(0, -81);
-    vertex(14, -87);
-    vertex(28, -82);
-    vertex(24, -67);
-    vertex(8, -71);
-    vertex(0, -64);
-    vertex(-8, -71);
-    vertex(-24, -67);
-    endShape(CLOSE);
-    fill(mask.accent);
-    ellipse(-14, -77, 8, 4);
-    ellipse(14, -77, 8, 4);
-    fill("#27334B");
-    circle(-12, -77, 3);
-    circle(12, -77, 3);
-  }
-
-  if (hat) {
-    noStroke();
-    fill(hat.color);
-    if (hat.style === "crown") {
-      rect(0, -103, 48, 12, 4);
-      triangle(-24, -101, -17, -120, -6, -101);
-      triangle(-8, -101, 0, -126, 8, -101);
-      triangle(6, -101, 17, -120, 24, -101);
-    } else if (hat.style === "cap") {
-      arc(0, -99, 60, 42, PI, TWO_PI, CHORD);
-      rect(17, -96, 36, 7, 4);
-    } else {
-      arc(0, -88, 67, 59, PI, TWO_PI, CHORD);
-      triangle(-24, -91, -34, -115, -7, -102);
-      triangle(24, -91, 34, -115, 7, -102);
-    }
-    fill(hat.accent);
-    circle(0, -109, 9);
-  }
-  pop();
-}
-
-function drawBackblingPreview(backbling) {
-  push();
-  rectMode(CENTER);
-  stroke("#283650");
+  stroke("#563649");
   strokeWeight(2);
-  if (backbling.style === "shield") {
-    fill(backbling.color);
-    beginShape();
-    vertex(-39, -35);
-    vertex(-17, -35);
-    vertex(-17, -8);
-    vertex(-28, 4);
-    vertex(-40, -8);
-    endShape(CLOSE);
-    noStroke();
-    fill(backbling.accent);
-    starShape(-28, -17, 7, 3.5, 5);
-  } else {
-    fill(backbling.color);
-    rect(-34, -18, 17, 39, 7);
-    rect(-26, -19, 25, 34, 7);
-    noStroke();
-    fill(backbling.accent);
-    circle(-26, -24, 12);
-    if (backbling.style === "comet") {
-      triangle(-38, 3, -24, 3, -32, 19);
-    } else {
-      rect(-34, 3, 4, 12, 2);
-      rect(-26, 3, 4, 12, 2);
+  line(-18, -83, -7, -85);
+  line(7, -85, 18, -83);
+  noStroke();
+  fill("#fff3e7");
+  ellipse(-12, -77, 13, 8);
+  ellipse(12, -77, 13, 8);
+  fill("#24324d");
+  circle(-11, -77, 5);
+  circle(13, -77, 5);
+  fill("#fff7f0");
+  circle(-12, -78, 2);
+  circle(12, -78, 2);
+  fill("#e9907f");
+  ellipse(-18, -66, 7, 4);
+  ellipse(18, -66, 7, 4);
+  fill("#68394c");
+  arc(0, -62, 17, 13, 0, PI, CHORD);
+  fill("#fff2de");
+  arc(0, -62, 13, 5, 0, PI, CHORD);
+
+  if (mask) drawCosmeticIcon(mask, 0, -76, 0.98, true);
+  if (hat) drawCosmeticIcon(hat, 0, hat.style === "hood" ? -96 : -109, 1.04, true);
+  pop();
+}
+
+function setupSettings() {
+  document.getElementById("settings-back").addEventListener("click", () => setScreen("menu"));
+  document.getElementById("hero-name").addEventListener("input", (event) => {
+    settings.name = event.target.value;
+    savePreferences();
+  });
+  document.getElementById("hero-difficulty").addEventListener("change", (event) => setDifficulty(event.target.value));
+  document.getElementById("hero-volume").addEventListener("input", (event) => {
+    settings.volume = Number(event.target.value);
+    academyAudio.update(settings);
+    document.getElementById("hero-volume-value").value = settings.volume + "%";
+    savePreferences();
+  });
+  for (const [id, preference] of [["hero-sound", "sound"], ["hero-music", "music"], ["hero-vibration", "hapticFeedback"]]) {
+    document.getElementById(id).addEventListener("change", (event) => {
+      settings[preference] = event.target.checked;
+      academyAudio.update(settings);
+      savePreferences();
+    });
+  }
+}
+
+function syncSettings() {
+  document.getElementById("hero-name").value = settings.name;
+  document.getElementById("hero-difficulty").value = settings.difficulty;
+  document.getElementById("difficulty-goal").textContent =
+    "Changes the missions, guides, and accuracy goals.";
+  document.getElementById("hero-volume").value = settings.volume;
+  document.getElementById("hero-volume-value").value = settings.volume + "%";
+  document.getElementById("hero-sound").checked = settings.sound;
+  document.getElementById("hero-music").checked = settings.music;
+  document.getElementById("hero-vibration").checked = settings.hapticFeedback;
+}
+
+function setDifficulty(difficulty) {
+  if (!Object.hasOwn(PASS_ACCURACY_BY_DIFFICULTY, difficulty)) return;
+  settings.difficulty = difficulty;
+  if (!settingsPanel.hidden) syncSettings();
+  savePreferences();
+}
+
+function loadPreferences() {
+  try {
+    const stored = JSON.parse(window.localStorage.getItem(PREFERENCES_KEY));
+    if (!stored) return;
+    const savedSettings = stored.settings || {};
+    if (typeof savedSettings.name === "string") settings.name = savedSettings.name.slice(0, 24);
+    if (typeof savedSettings.sound === "boolean") settings.sound = savedSettings.sound;
+    if (typeof savedSettings.music === "boolean") settings.music = savedSettings.music;
+    if (Number.isFinite(savedSettings.volume)) {
+      settings.volume = Math.round(Math.max(0, Math.min(100, savedSettings.volume)));
     }
-  }
-  pop();
-}
-
-function drawSettings() {
-  background(36, 44, 68);
-
-  push();
-  translate(width / 2, 50);
-  fill(245);
-  textSize(36);
-  text("Settings", 0, 0);
-  pop();
-
-  drawNameInput();
-  drawUIButton(width / 2, 175, 280, 44, "Sound: " + (settings.sound ? "On" : "Off"), "toggleSound");
-  drawVolumeSlider(width / 2, 250, 280);
-  drawUIButton(width / 2, 320, 280, 44, "Haptic Feedback: " + (settings.hapticFeedback ? "On" : "Off"), "toggleHaptic");
-  drawUIButton(width / 2, 380, 280, 44, "Difficulty: " + settings.difficulty, "cycleDifficulty");
-  drawUIButton(100, height - 50, 140, 44, "Back", "menu");
-}
-
-function drawNameInput() {
-  nameInput.x = width / 2 + 30;
-  let hovering =
-    mouseX > nameInput.x - nameInput.w / 2 &&
-    mouseX < nameInput.x + nameInput.w / 2 &&
-    mouseY > nameInput.y - nameInput.h / 2 &&
-    mouseY < nameInput.y + nameInput.h / 2;
-
-  if (mouseIsPressed && !clickUsed) {
-    if (hovering) {
-      nameInputFocused = true;
-      clickUsed = true;
-    } else {
-      nameInputFocused = false;
+    if (Object.hasOwn(PASS_ACCURACY_BY_DIFFICULTY, savedSettings.difficulty)) {
+      settings.difficulty = savedSettings.difficulty;
     }
-  }
+    if (typeof savedSettings.hapticFeedback === "boolean") settings.hapticFeedback = savedSettings.hapticFeedback;
 
-  push();
-  fill(220);
-  textSize(18);
-  textAlign(RIGHT, CENTER);
-  text("Name:", nameInput.x - nameInput.w / 2 - 12, nameInput.y);
-
-  rectMode(CENTER);
-  stroke(nameInputFocused ? 120 : 90, nameInputFocused ? 170 : 110, 220);
-  strokeWeight(2);
-  fill(248);
-  rect(nameInput.x, nameInput.y, nameInput.w, nameInput.h, 6);
-
-  noStroke();
-  textAlign(LEFT, CENTER);
-  textSize(16);
-
-  if (settings.name.length === 0 && !nameInputFocused) {
-    fill(150, 155, 170);
-    text("Enter name...", nameInput.x - nameInput.w / 2 + 10, nameInput.y);
-  } else {
-    fill(35, 42, 60);
-    const visibleName = settings.name.length > 18
-      ? settings.name.slice(-18)
-      : settings.name;
-    text(
-      visibleName + (nameInputFocused && frameCount % 60 < 30 ? "|" : ""),
-      nameInput.x - nameInput.w / 2 + 10,
-      nameInput.y
-    );
-  }
-  pop();
-}
-
-function drawVolumeSlider(x, y, w) {
-  let trackH = 12;
-  let knobSize = 22;
-  let hovering =
-    mouseX > x - w / 2 - 12 &&
-    mouseX < x + w / 2 + 12 &&
-    mouseY > y - 36 &&
-    mouseY < y + 24;
-
-  push();
-  translate(x, y);
-  fill(245);
-  textSize(16);
-  text("Volume: " + settings.volume, 0, -28);
-
-  noStroke();
-  fill(50, 70, 110);
-  rect(0, 0, w, trackH, 8);
-
-  let fillW = map(settings.volume, 0, 100, 0, w);
-  fill(88, 140, 255);
-  rect(-w / 2 + fillW / 2, 0, fillW, trackH, 8);
-
-  let knobX = map(settings.volume, 0, 100, -w / 2, w / 2);
-  fill(255);
-  circle(knobX, 0, knobSize);
-  pop();
-
-  if (hovering && mouseIsPressed) {
-    let t = constrain(mouseX - (x - w / 2), 0, w);
-    settings.volume = round(map(t, 0, w, 0, 100));
+    const savedCharacter = stored.character || {};
+    if (savedCharacter.hero === "female" || savedCharacter.hero === "male") character.hero = savedCharacter.hero;
+    for (const [part, options] of Object.entries(characterOptions)) {
+      const index = savedCharacter[part];
+      if (Number.isInteger(index) && index >= 0 && index < options.length) character[part] = index;
+    }
+  } catch (error) {
+    console.warn("Could not load saved player preferences.", error);
   }
 }
 
-function drawUIButton(x, y, w, h, label, action) {
-  let hovering =
-    mouseX > x - w / 2 &&
-    mouseX < x + w / 2 &&
-    mouseY > y - h / 2 &&
-    mouseY < y + h / 2;
-
-  push();
-  translate(x, y);
-  if (hovering) {
-    scale(1.06);
-  }
-  noStroke();
-  if (hovering) {
-    fill(88, 140, 255);
-  } else {
-    fill(58, 96, 196);
-  }
-  rect(0, 0, w, h, 10);
-  fill(255);
-  textSize(20);
-  text(label, 0, 0);
-  pop();
-
-  if (hovering && mouseIsPressed && !clickUsed) {
-    clickUsed = true;
-    useButton(action);
+function savePreferences() {
+  try {
+    window.localStorage.setItem(PREFERENCES_KEY, JSON.stringify({ settings, character }));
+  } catch (error) {
+    console.warn("Could not save player preferences.", error);
   }
 }
-
 function loadRewardProgress() {
   const defaultProgress = {
     coins: 0,
@@ -2025,18 +2293,19 @@ function startCosmeticSpin() {
   );
   if (availableCosmetics.length === 0) {
     cosmeticSpinMessage = "You've unlocked every cosmetic!";
+    announce(cosmeticSpinMessage);
     return;
   }
   if (rewardProgress.coins < COSMETIC_SPIN_COST) {
     cosmeticSpinMessage = "You need " + COSMETIC_SPIN_COST + " coins to spin.";
+    announce(cosmeticSpinMessage);
     return;
   }
 
-  rewardProgress.coins -= COSMETIC_SPIN_COST;
-  saveRewardProgress();
   cosmeticSpinPrizeId = random(availableCosmetics).id;
   cosmeticSpinStartedAt = millis();
   cosmeticSpinInProgress = true;
+  academyAudio.play("spin");
   cosmeticSpinMessage = "";
 }
 
@@ -2049,6 +2318,7 @@ function finishCosmeticSpin() {
     cosmeticSpinMessage = "The spin could not be completed. Please try again.";
     return;
   }
+  rewardProgress.coins -= COSMETIC_SPIN_COST;
   if (!rewardProgress.ownedCosmetics.includes(prize.id)) {
     rewardProgress.ownedCosmetics.push(prize.id);
   }
@@ -2060,34 +2330,18 @@ function finishCosmeticSpin() {
   cosmeticSpinInProgress = false;
   cosmeticSpinPrizeId = "";
   cosmeticSpinMessage = "Unlocked and equipped: " + prize.name + "!";
+  academyAudio.play("complete");
   saveRewardProgress();
+  announce(cosmeticSpinMessage);
 }
 
 function useButton(action) {
-  nameInputFocused = false;
-  if (action === "colorGame") {
-    enterExercise("ColorGame.js");
-  } else if (action === "villainGame") {
-    enterExercise("Crushthevillian.js");
-  } else if (action === "toggleSound") {
-    settings.sound = !settings.sound;
-  } else if (action === "toggleHaptic") {
-    settings.hapticFeedback = !settings.hapticFeedback;
-  } else if (action === "spinCosmetic") {
-    startCosmeticSpin();
-  } else if (action === "typingTutorial") {
-    typingTutorialOpen = true;
+  if (Object.hasOwn(EXERCISES, action)) {
+    enterExercise(action);
   } else if (action === "closeTypingTutorial") {
     typingTutorialOpen = false;
-  } else if (action === "cycleDifficulty") {
-    if (settings.difficulty === "Easy") {
-      settings.difficulty = "Normal";
-    } else if (settings.difficulty === "Normal") {
-      settings.difficulty = "Hard";
-    } else {
-      settings.difficulty = "Easy";
-    }
-  } else if (action === "restartTyping") {
+    announce("Mission " + (typingPhraseIndex + 1) + ": " + typingPhrases[typingPhraseIndex]);
+  } else if (action === "typing" || action === "restartTyping") {
     typingPhrases = typingPhrasesByDifficulty[settings.difficulty];
     typingPhraseIndex = 0;
     typingAnswer = "";
@@ -2097,19 +2351,9 @@ function useButton(action) {
     typingLastAccuracy = 0;
     typingRewardReceived = false;
     typingTutorialOpen = true;
-    currentScreen = "typing";
+    startAttemptClock();
+    setScreen("typing");
   } else {
-    if (action === "typing") {
-      typingPhrases = typingPhrasesByDifficulty[settings.difficulty];
-      typingPhraseIndex = 0;
-      typingAnswer = "";
-      typingMessage = "";
-      typingCorrectTaps = 0;
-      typingTotalTaps = 0;
-      typingLastAccuracy = 0;
-      typingRewardReceived = false;
-      typingTutorialOpen = true;
-    }
-    currentScreen = action;
+    setScreen(action);
   }
 }

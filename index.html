@@ -3,24 +3,89 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Intro to Engineering Project</title>
-    <style>
-      body {
-        align-items: center;
-        background: #eee;
-        display: flex;
-        justify-content: center;
-        margin: 0;
-        min-height: 100vh;
-      }
-
-      canvas {
-        display: block;
-      }
-    </style>
+    <meta name="theme-color" content="#101831">
+    <title>Hero Academy</title>
+    <link rel="stylesheet" href="./academy.css">
   </head>
-  <body>
-    <script src="https://cdn.jsdelivr.net/npm/p5@1.11.3/lib/p5.min.js"></script>
+  <body class="academy-page">
+    <div class="academy-shell">
+      <div id="game-tools" class="game-tools" hidden>
+        <button type="button" id="game-difficulty" class="difficulty-tag" aria-expanded="false"
+          aria-controls="difficulty-options">Normal</button>
+        <div id="difficulty-options" class="difficulty-options" role="group" aria-label="Difficulty options"
+          aria-describedby="difficulty-restart" hidden>
+          <button type="button" class="shell-button" data-difficulty="Easy">Easy</button>
+          <button type="button" class="shell-button" data-difficulty="Normal">Normal</button>
+          <button type="button" class="shell-button" data-difficulty="Hard">Hard</button>
+          <small id="difficulty-restart">Changing difficulty restarts this game.</small>
+        </div>
+      </div>
+      <div id="attempt-clock" class="attempt-clock" hidden>
+        <span>Time</span> <time id="attempt-time" datetime="PT0S">0:00</time>
+      </div>
+      <main id="academy-stage" class="academy-stage" aria-label="Hero Academy">
+        <div id="typing-touch-prompt" hidden>
+          <strong id="typing-touch-target"></strong>
+          <span id="typing-touch-answer"></span>
+        </div>
+        <div id="canvas-actions" class="canvas-actions"></div>
+
+        <section id="academy-settings" class="academy-settings" aria-labelledby="settings-title" hidden>
+          <header class="settings-header">
+            <button type="button" id="settings-back" class="shell-button">‹ Menu</button>
+            <div>
+              <h1 id="settings-title">Settings</h1>
+              <p>Make Hero Academy yours.</p>
+            </div>
+          </header>
+          <div class="settings-grid">
+            <section class="settings-card" aria-labelledby="player-title">
+              <h2 id="player-title">Player</h2>
+              <label for="hero-name">Hero nickname</label>
+              <input id="hero-name" type="text" maxlength="24" placeholder="Hero" autocomplete="off">
+              <label for="hero-difficulty">Difficulty</label>
+              <select id="hero-difficulty" aria-describedby="difficulty-goal">
+                <option>Easy</option>
+                <option>Normal</option>
+                <option>Hard</option>
+              </select>
+              <p id="difficulty-goal" class="settings-note"></p>
+            </section>
+            <section class="settings-card" aria-labelledby="feedback-title">
+              <h2 id="feedback-title">Audio and feedback</h2>
+              <label class="settings-check"><input id="hero-music" type="checkbox"> Theme music</label>
+              <label class="settings-check"><input id="hero-sound" type="checkbox"> Sound effects</label>
+              <label class="volume-label" for="hero-volume">
+                Volume <output id="hero-volume-value" for="hero-volume"></output>
+              </label>
+              <input id="hero-volume" type="range" min="0" max="100" value="100">
+              <label class="settings-check">
+                <input id="hero-vibration" type="checkbox"> Vibrate on supported devices
+              </label>
+            </section>
+          </div>
+        </section>
+
+        <section id="academy-exercise" class="academy-exercise" aria-label="Exercise" hidden>
+          <header class="exercise-header">
+            <button type="button" id="exercise-back" class="shell-button">‹ Games</button>
+            <span id="exercise-name"></span>
+          </header>
+          <p id="exercise-touch-hint" class="exercise-touch-hint"></p>
+          <div id="exercise-viewport">
+            <iframe id="exercise-frame" title="Superhero exercise" src="about:blank"></iframe>
+          </div>
+        </section>
+      </main>
+      <footer class="academy-footer">
+        <button type="button" id="sound-check" class="shell-button">Test sound</button>
+        <button type="button" id="fullscreen-toggle" class="shell-button" hidden>Full screen</button>
+      </footer>
+      <p id="sound-check-status" role="status" hidden></p>
+      <p id="academy-status" class="visually-hidden" role="status"></p>
+    </div>
+    <script src="./vendor/p5.min.js"></script>
+    <script src="./academy-audio.js"></script>
     <script src="./MasterProj.js"></script>
   </body>
 </html>
